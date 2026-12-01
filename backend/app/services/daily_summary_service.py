@@ -46,24 +46,30 @@ MANUAL_COOLDOWN_SECONDS = 15
 
 def get_ist_reporting_window(reference_now_ist: Optional[datetime] = None) -> Tuple[str, str, datetime, datetime]:
     """
-    Compute the previous calendar day reporting window in IST.
+    Compute the rolling last-24-hours reporting window in IST.
+    - At the 3:00 PM IST scheduled run, this covers yesterday 3:00 PM IST -> today 3:00 PM IST
+      (a clean 24-hour cycle with zero gaps or overlaps between consecutive daily emails).
+    - When triggered via 'Send Now' or previewed in Analytics, it immediately reflects
+      all Auto-Sent emails, Bad Answers, and Knowledge Gaps from the last 24 hours.
     Returns:
-      - run_date_str: YYYY-MM-DD of the delivery date in IST (dedupe key)
-      - period_label: Human-readable reporting date label (e.g. "2026-11-30 (IST)")
-      - start_utc: Previous IST day 00:00:00 converted to UTC
-      - end_utc: Current IST day 00:00:00 converted to UTC
+      - run_date_str: YYYY-MM-DD of the delivery date in IST (scheduled dedupe key)
+      - period_label: Human-readable 24h IST window label
+      - start_utc: (now_ist - 24h) converted to UTC
+      - end_utc: now_ist converted to UTC
     """
     now_ist = reference_now_ist.astimezone(IST) if reference_now_ist else datetime.now(IST)
-    today_start_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
-    yesterday_start_ist = today_start_ist - timedelta(days=1)
+    start_ist = now_ist - timedelta(hours=24)
 
-    run_date_str = today_start_ist.strftime("%Y-%m-%d")
-    period_label = f"{yesterday_start_ist.strftime('%Y-%m-%d')} (00:00 – 23:59 IST)"
+    run_date_str = now_ist.strftime("%Y-%m-%d")
+    period_label = (
+        f"Last 24h ({start_ist.strftime('%d %b %I:%M %p')} – "
+        f"{now_ist.strftime('%d %b %I:%M %p')} IST)"
+    )
     return (
         run_date_str,
         period_label,
-        yesterday_start_ist.astimezone(timezone.utc),
-        today_start_ist.astimezone(timezone.utc),
+        start_ist.astimezone(timezone.utc),
+        now_ist.astimezone(timezone.utc),
     )
 
 
@@ -181,7 +187,7 @@ def render_daily_summary_email(
         gap_q_raw = top_gap["question"]
         gap_occ = int(top_gap["occurrences"])
         gap_scope_label = (
-            "Top gap from yesterday" if top_gap.get("scope") == "reporting_period"
+            "Top gap in last 24 hours" if top_gap.get("scope") == "reporting_period"
             else "Top open gap (last 7 days)"
         )
         recommendation = (

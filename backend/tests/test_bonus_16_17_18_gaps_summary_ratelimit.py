@@ -179,10 +179,11 @@ def test_daily_summary_ist_window_and_html_escaping():
     ref = datetime(2026, 12, 1, 15, 0, 0, tzinfo=IST)
     run_date, label, start_utc, end_utc = get_ist_reporting_window(ref)
     assert run_date == "2026-12-01"
-    assert "2026-11-30" in label
-    # 2026-11-30 00:00 IST == 2026-11-29 18:30 UTC
-    assert start_utc == datetime(2026, 11, 29, 18, 30, 0, tzinfo=timezone.utc)
-    assert end_utc == datetime(2026, 11, 30, 18, 30, 0, tzinfo=timezone.utc)
+    assert "Last 24h" in label
+    assert "30 Nov 03:00 PM" in label and "01 Dec 03:00 PM" in label
+    # Rolling 24 hours ending 2026-12-01 15:00 IST == 2026-12-01 09:30 UTC
+    assert start_utc == datetime(2026, 11, 30, 9, 30, 0, tzinfo=timezone.utc)
+    assert end_utc == datetime(2026, 12, 1, 9, 30, 0, tzinfo=timezone.utc)
 
     # Verify HTML escaping prevents XSS
     subj, plain, html_body = render_daily_summary_email(
@@ -334,8 +335,8 @@ async def test_feature_18_chat_spam_guard_10_per_minute_and_isolation():
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         with mock.patch("app.routes.chat.handle_chat", mock_handle_chat):
-            # 1. Send 10 questions from Visitor A to Business A -> ALL 10 accepted
-            for i in range(10):
+            # 1. Send 5 questions from Visitor A to Business A -> ALL 5 accepted
+            for i in range(5):
                 resp = await client.post(
                     "/api/chat",
                     json={"business_token": tok_a, "question": f"Question {i+1}?"},
@@ -343,19 +344,19 @@ async def test_feature_18_chat_spam_guard_10_per_minute_and_isolation():
                 )
                 assert resp.status_code == 200, f"Request {i+1} failed: {resp.text}"
 
-            assert mock_handle_chat.call_count == 10
+            assert mock_handle_chat.call_count == 5
 
-            # 2. Send 11th question from Visitor A within 60 seconds -> REJECTED with 429!
-            resp_11 = await client.post(
+            # 2. Send 6th question from Visitor A within 60 seconds -> REJECTED with 429!
+            resp_6 = await client.post(
                 "/api/chat",
-                json={"business_token": tok_a, "question": "Question 11 (spam)?"},
+                json={"business_token": tok_a, "question": "Question 6 (spam)?"},
                 headers={"X-Visitor-Id": visitor_a},
             )
-            assert resp_11.status_code == 429
-            assert resp_11.json()["detail"] == FRIENDLY_RATE_LIMIT_MESSAGE
-            assert "Retry-After" in resp_11.headers
+            assert resp_6.status_code == 429
+            assert resp_6.json()["detail"] == FRIENDLY_RATE_LIMIT_MESSAGE
+            assert "Retry-After" in resp_6.headers
             # AI must NOT be called for rejected request
-            assert mock_handle_chat.call_count == 10
+            assert mock_handle_chat.call_count == 5
 
             # 3. Different visitor (Visitor B) to Business A -> NOT blocked!
             resp_vb = await client.post(
@@ -364,7 +365,7 @@ async def test_feature_18_chat_spam_guard_10_per_minute_and_isolation():
                 headers={"X-Visitor-Id": visitor_b},
             )
             assert resp_vb.status_code == 200
-            assert mock_handle_chat.call_count == 11
+            assert mock_handle_chat.call_count == 6
 
             # 4. Same Visitor A to DIFFERENT business (Business B) -> NOT blocked!
             resp_biz_b = await client.post(
@@ -373,22 +374,22 @@ async def test_feature_18_chat_spam_guard_10_per_minute_and_isolation():
                 headers={"X-Visitor-Id": visitor_a},
             )
             assert resp_biz_b.status_code == 200
-            assert mock_handle_chat.call_count == 12
+            assert mock_handle_chat.call_count == 7
 
     # 5. Window expiry test: after 61 seconds, visitor A is allowed again
     async with AsyncSessionLocal() as session:
         t0 = datetime.now(timezone.utc)
         test_vk = f"expiry_vk_{uid}"
-        for i in range(10):
+        for i in range(5):
             allowed, _ = await check_and_record_chat_rate_limit(
                 session, biz_a_id, test_vk, now_utc=t0 + timedelta(seconds=i)
             )
             assert allowed is True
-        # 11th at t0 + 30s -> blocked
-        allowed_11, retry = await check_and_record_chat_rate_limit(
+        # 6th at t0 + 30s -> blocked
+        allowed_6, retry = await check_and_record_chat_rate_limit(
             session, biz_a_id, test_vk, now_utc=t0 + timedelta(seconds=30)
         )
-        assert allowed_11 is False
+        assert allowed_6 is False
         assert retry > 0
         # After window expiry (t0 + 61s) -> allowed again!
         allowed_after, _ = await check_and_record_chat_rate_limit(
@@ -400,9 +401,9 @@ async def test_feature_18_chat_spam_guard_10_per_minute_and_isolation():
     broken_db = mock.AsyncMock()
     broken_db.execute.side_effect = Exception("DB connection lost")
     fb_vk = f"fallback_vk_{uid}"
-    for _ in range(10):
+    for _ in range(5):
         ok, _ = await check_and_record_chat_rate_limit(broken_db, biz_a_id, fb_vk)
         assert ok is True
-    ok_11, retry_11 = await check_and_record_chat_rate_limit(broken_db, biz_a_id, fb_vk)
-    assert ok_11 is False
-    assert retry_11 >= 1
+    ok_6, retry_6 = await check_and_record_chat_rate_limit(broken_db, biz_a_id, fb_vk)
+    assert ok_6 is False
+    assert retry_6 >= 1
