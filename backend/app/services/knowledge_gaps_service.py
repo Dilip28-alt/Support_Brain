@@ -10,7 +10,7 @@ import re
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Set
 from uuid import UUID
 import logging
 
@@ -25,7 +25,10 @@ from app.ai.gemini_client import get_embedding
 from app.utils.html_utils import clean_html_to_text, is_html_content
 
 logger = logging.getLogger(__name__)
-IST = ZoneInfo("Asia/Kolkata")
+try:
+    IST = ZoneInfo("Asia/Kolkata")
+except Exception:
+    IST = timezone(timedelta(hours=5, minutes=30))
 
 GAP_STOP_WORDS = {
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
@@ -54,7 +57,7 @@ def _canonical_key(text: str) -> str:
     return re.sub(r"\s+", " ", lowered).strip()
 
 
-def _content_tokens(text: str) -> set[str]:
+def _content_tokens(text: str) -> Set[str]:
     words = set(re.findall(r"\b[a-z0-9]{2,}\b", _canonical_key(text)))
     filtered = words - GAP_STOP_WORDS
     return filtered if filtered else words
@@ -132,7 +135,7 @@ async def get_knowledge_gaps(
     # Deduplicate duplicate processing events:
     # - same email_message_id counted once
     # - same (conversation_id, canonical_question) within 60s counted once
-    seen_email_ids: set[UUID] = set()
+    seen_email_ids: Set[UUID] = set()
     seen_conv_events: List[tuple] = []
     valid_rows: List[PendingQuestion] = []
 

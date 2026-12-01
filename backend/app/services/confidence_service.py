@@ -6,7 +6,7 @@ for AI-generated chat answers and Gmail-generated email reply drafts.
 Never asks the LLM to invent a confidence percentage.
 """
 import re
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Set
 
 FALLBACK_PHRASES = (
     "thank you! the team will reply to you soon.",
@@ -43,7 +43,7 @@ STOP_WORDS = {
 }
 
 
-def _extract_substantive_tokens(text: str) -> set[str]:
+def _extract_substantive_tokens(text: str) -> Set[str]:
     if not text:
         return set()
     tokens = set(re.findall(r"\b[a-zA-Z0-9]{4,}\b", text.lower()))

@@ -2,6 +2,7 @@
 Business Settings routes — confidence threshold, never-auto-send sensitive words,
 and daily summary preferences. Strictly isolated by authenticated business_id.
 """
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -23,7 +24,7 @@ from app.utils.auth import get_current_active_user
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
-def _build_settings_response(business: Business, owner_email: str | None) -> BusinessSettingsResponse:
+def _build_settings_response(business: Business, owner_email: Optional[str]) -> BusinessSettingsResponse:
     return BusinessSettingsResponse(
         business_id=str(business.id),
         business_name=business.name,

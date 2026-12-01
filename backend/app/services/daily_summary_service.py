@@ -37,7 +37,10 @@ from app.models.models import (
 from app.services.knowledge_gaps_service import get_knowledge_gaps
 
 logger = logging.getLogger(__name__)
-IST = ZoneInfo("Asia/Kolkata")
+try:
+    IST = ZoneInfo("Asia/Kolkata")
+except Exception:
+    IST = timezone(timedelta(hours=5, minutes=30))
 MANUAL_COOLDOWN_SECONDS = 15
 
 

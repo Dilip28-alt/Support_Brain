@@ -6,14 +6,14 @@ using case-insensitive word-boundary matching to prevent false substring matches
 """
 import json
 import re
-from typing import List, Optional
+from typing import List, Optional, Set, Union
 from app.utils.html_utils import clean_html_to_text, is_html_content
 
 MAX_WORDS_PER_BUSINESS = 100
 MAX_WORD_LENGTH = 80
 
 
-def parse_sensitive_words(raw: Optional[str | List[str]]) -> List[str]:
+def parse_sensitive_words(raw: Optional[Union[str, List[str]]]) -> List[str]:
     """Parse stored JSON list (or Python list) of sensitive words cleanly."""
     if not raw:
         return []
@@ -37,7 +37,7 @@ def normalize_sensitive_words(words: List[str]) -> List[str]:
         raise ValueError("never_auto_send_words must be a list of strings")
 
     cleaned: List[str] = []
-    seen: set[str] = set()
+    seen: Set[str] = set()
     for item in words:
         if not isinstance(item, str):
             raise ValueError("Each sensitive word must be a string")
@@ -63,7 +63,7 @@ def serialize_sensitive_words(words: List[str]) -> str:
 def detect_sensitive_words(
     subject: Optional[str],
     body: Optional[str],
-    configured_words: Optional[List[str] | str],
+    configured_words: Optional[Union[List[str], str]],
 ) -> List[str]:
     """
     Detect configured sensitive words in email subject + extracted plain-text body.
