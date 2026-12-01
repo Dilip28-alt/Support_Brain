@@ -21,7 +21,7 @@ from app.models.models import (
     Lesson, LessonUsage, AnswerFeedback, FeedbackType
 )
 from app.ai.gemini_client import (
-    generate_answer, compute_confidence_score, get_embedding
+    generate_answer, compute_confidence_score_100, get_embedding
 )
 from app.ai.search import search_knowledge, search_lessons
 from app.config import get_settings
@@ -108,11 +108,13 @@ async def handle_chat(
     lessons = await search_lessons(db, business.id, question)
     lesson_used_id = None
     lesson_answer = None
+    lesson_similarity = None
 
     if lessons:
         best_lesson = lessons[0]
         lesson_used_id = best_lesson["lesson_id"]
         lesson_answer = best_lesson["corrected_answer"]
+        lesson_similarity = best_lesson.get("similarity", 0.95)
 
         # Increment lesson usage count
         lesson_result = await db.execute(
@@ -144,22 +146,31 @@ async def handle_chat(
         lesson_answer=lesson_answer,
     )
 
-    # 7. Compute confidence and check if question is pending
+    # 7. Compute grounded 0-100 confidence score and check if question is pending
+    min_chat_confidence = int(round(settings.SIMILARITY_THRESHOLD * 100))
     if lesson_answer:
-        confidence = 0.98
+        confidence = compute_confidence_score_100(
+            question=question,
+            answer=answer,
+            lesson_similarity=lesson_similarity,
+        )
         is_pending = False
-    elif knowledge_chunks and answer.strip() != FALLBACK_ANSWER:
-        confidence = compute_confidence_score(question, answer, top_similarity)
-        is_pending = (confidence < settings.SIMILARITY_THRESHOLD)
+    elif knowledge_results and answer.strip() != FALLBACK_ANSWER:
+        confidence = compute_confidence_score_100(
+            question=question,
+            answer=answer,
+            knowledge_results=knowledge_results,
+        )
+        is_pending = (confidence < min_chat_confidence)
         if is_pending:
             # Low confidence means relevant information is not sufficient -> respond with fallback
             answer = FALLBACK_ANSWER
     else:
-        confidence = 0.0
+        confidence = 0
         is_pending = True
         answer = FALLBACK_ANSWER
 
-    # 8. Save assistant message
+    # 8. Save assistant message (confidence_score stored on 0-100 scale)
     source_chunks_json = json.dumps([
         {"chunk_id": str(r["chunk_id"]), "similarity": r["similarity"]}
         for r in knowledge_results
@@ -185,6 +196,8 @@ async def handle_chat(
             customer_question=question,
             customer_name=customer_name,
             customer_email=customer_email,
+            confidence_score=confidence,
+            routing_reason="low_confidence",
         )
         db.add(pending)
 

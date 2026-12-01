@@ -72,6 +72,11 @@ class Business(Base):
     widget_token = Column(String(64), unique=True, nullable=True, index=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True)
+    # Bonus Features (Steps 14, 15, 17)
+    confidence_threshold = Column(Integer, default=70, nullable=False)        # 0–100 threshold for Gmail Auto Mode
+    never_auto_send_words = Column(Text, default="[]", nullable=False)       # JSON list of sensitive words
+    daily_summary_enabled = Column(Boolean, default=True, nullable=False)    # 3:00 PM IST daily summary toggle
+    daily_summary_email = Column(String(255), nullable=True)                 # Optional override recipient email
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
 
@@ -193,6 +198,9 @@ class PendingQuestion(Base):
     customer_email = Column(String(255), nullable=True)
     status = Column(SAEnum(PendingQuestionStatus), default=PendingQuestionStatus.open)
     owner_answer = Column(Text, nullable=True)
+    confidence_score = Column(Integer, nullable=True)                # 0–100 AI confidence score
+    flagged_sensitive_words = Column(Text, nullable=True)            # JSON list of matched sensitive words
+    routing_reason = Column(String(100), nullable=True)              # "low_confidence", "sensitive_word", "auto_send_failed"
     resolved_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
@@ -242,6 +250,9 @@ class EmailMessage(Base):
     body_text = Column(Text, nullable=True)
     body_html = Column(Text, nullable=True)
     draft_reply = Column(Text, nullable=True)
+    confidence_score = Column(Integer, nullable=True)                # 0–100 AI confidence score for draft
+    auto_sent = Column(Boolean, default=False, nullable=False)       # True if sent automatically by Auto Mode
+    sensitive_words_triggered = Column(Text, nullable=True)          # JSON list of triggered sensitive words
     status = Column(SAEnum(EmailMessageStatus), default=EmailMessageStatus.pending)
     related_message_id = Column(UUID(as_uuid=True), ForeignKey("email_messages.id", ondelete="SET NULL"), nullable=True, index=True)
     pending_question_id = Column(UUID(as_uuid=True), ForeignKey("pending_questions.id", ondelete="SET NULL"), nullable=True)
@@ -333,4 +344,38 @@ class EmailProcessingLog(Base):
 
     __table_args__ = (
         Index("ix_email_processing_logs_business_created", "business_id", "created_at"),
+    )
+
+
+class DailySummaryLog(Base):
+    """Tracks scheduled (3:00 PM IST) and manual ('Send now') daily summary deliveries."""
+    __tablename__ = "daily_summary_logs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    business_id = Column(UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    report_date = Column(String(10), nullable=False)        # YYYY-MM-DD in IST
+    trigger_type = Column(String(20), nullable=False)       # "scheduled" | "manual"
+    recipient_email = Column(String(255), nullable=False)
+    status = Column(String(20), nullable=False, default="pending")  # "pending" | "sent" | "failed"
+    metrics_json = Column(Text, nullable=True)              # JSON snapshot of metrics included
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_daily_summary_logs_business_date", "business_id", "report_date"),
+    )
+
+
+class ChatRateLimit(Base):
+    """Shared PostgreSQL sliding-window rate-limit log for public chat spam guard (10/min per visitor per business)."""
+    __tablename__ = "chat_rate_limits"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    business_id = Column(UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
+    visitor_key = Column(String(128), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_chat_rate_limits_biz_visitor_time", "business_id", "visitor_key", "created_at"),
     )

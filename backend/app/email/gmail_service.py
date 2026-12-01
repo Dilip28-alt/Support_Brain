@@ -261,52 +261,11 @@ async def _generate_drafts(
     emails: List[EmailMessage],
     business: Business,
     account: EmailAccount,
-    service,
+    service=None,
 ):
-    """Generate AI reply drafts for incoming emails."""
-    for email_msg in emails:
-        body = email_msg.body_text or ""
-        if not body.strip():
-            continue
-
-        knowledge_results = await search_knowledge(db, business.id, body[:1000])
-        chunks = [r["content"] for r in knowledge_results]
-        top_sim = knowledge_results[0]["similarity"] if knowledge_results else 0.0
-
-        draft = generate_email_reply(
-            customer_email_body=body,
-            subject=email_msg.subject or "",
-            knowledge_chunks=chunks,
-            business_name=business.name,
-        )
-        confidence = compute_confidence_score(body, draft, top_sim)
-        email_msg.draft_reply = draft
-
-        if account.processing_mode == EmailProcessingMode.auto:
-            if confidence >= settings.SIMILARITY_THRESHOLD:
-                # Auto-send
-                try:
-                    await _send_reply(service, email_msg, draft, account.email_address)
-                    email_msg.status = EmailMessageStatus.sent
-                    email_msg.sent_at = datetime.now(timezone.utc)
-                except Exception as e:
-                    logger.error(f"Auto-send failed: {e}")
-                    email_msg.status = EmailMessageStatus.draft
-            else:
-                # Low confidence → pending question
-                email_msg.status = EmailMessageStatus.draft
-                pending = PendingQuestion(
-                    business_id=business.id,
-                    source=PendingQuestionSource.email,
-                    email_message_id=email_msg.id,
-                    customer_question=body[:1000],
-                    customer_name=email_msg.sender,
-                    customer_email=email_msg.sender,
-                )
-                db.add(pending)
-        else:
-            # Review mode → just save draft
-            email_msg.status = EmailMessageStatus.draft
+    """Delegate draft generation & safety/threshold enforcement to unified pipeline."""
+    from app.email.email_processing import process_incoming_emails
+    await process_incoming_emails(db, emails, business, account)
 
 
 async def _send_reply(service, email_msg: EmailMessage, reply_body: str, from_email: str):

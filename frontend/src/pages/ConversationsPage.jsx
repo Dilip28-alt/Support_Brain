@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import api from '../services/api.js'
 import toast from 'react-hot-toast'
+import ConfidenceBadge from '../components/ConfidenceBadge.jsx'
 import {
   ThumbsUp,
   ThumbsDown,
@@ -290,6 +291,12 @@ export default function ConversationsPage() {
                       }`}
                     >
                       <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+
+                      {!isUser && msg.role === 'assistant' && msg.confidence_score !== undefined && msg.confidence_score !== null && (
+                        <div className="mt-2">
+                          <ConfidenceBadge score={msg.confidence_score} variant="dark" />
+                        </div>
+                      )}
 
                       {/* Feedback & Actions for Assistant Messages */}
                       {!isUser && (

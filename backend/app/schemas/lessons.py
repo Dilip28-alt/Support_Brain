@@ -1,10 +1,11 @@
 """
 Pydantic schemas for Lessons and Pending Questions.
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from uuid import UUID
 from datetime import datetime
+from app.services.safety_service import parse_sensitive_words
 
 
 # ─────── Lessons ───────
@@ -49,10 +50,18 @@ class PendingQuestionResponse(BaseModel):
     customer_email: Optional[str] = None
     status: str
     owner_answer: Optional[str] = None
+    confidence_score: Optional[int] = None
+    flagged_sensitive_words: List[str] = []
+    routing_reason: Optional[str] = None
     conversation_id: Optional[UUID] = None
     email_message_id: Optional[UUID] = None
     created_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
+
+    @field_validator("flagged_sensitive_words", mode="before")
+    @classmethod
+    def coerce_flagged_words(cls, v):
+        return parse_sensitive_words(v)
 
     class Config:
         from_attributes = True

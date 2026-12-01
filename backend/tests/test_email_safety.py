@@ -457,7 +457,6 @@ async def test_email_safety_full_suite():
 
         # Verify that the failed attempt was saved in database as 'failed'
         async with AsyncSessionLocal() as session:
-            from sqlalchemy import select
             fail_chk_res = await session.execute(
                 select(EmailMessage).where(
                     EmailMessage.business_id == biz_a_id,

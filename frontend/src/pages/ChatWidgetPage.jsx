@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
+import ConfidenceBadge from '../components/ConfidenceBadge.jsx'
 import {
   Send,
   Loader2,
@@ -25,6 +26,27 @@ const publicApi = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
   timeout: 45000,
 })
+
+function getOrCreateVisitorId() {
+  try {
+    const existing = localStorage.getItem('sb_visitor_id')
+    if (existing && /^[a-zA-Z0-9_-]{16,64}$/.test(existing)) {
+      return existing
+    }
+    const bytes = new Uint8Array(16)
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(bytes)
+    } else {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+    }
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    const newId = `sbv_${hex}`
+    localStorage.setItem('sb_visitor_id', newId)
+    return newId
+  } catch {
+    return `sbv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
+  }
+}
 
 export default function ChatWidgetPage() {
   const { slug: routeSlug } = useParams()
@@ -249,11 +271,13 @@ export default function ChatWidgetPage() {
     setLoading(true)
 
     try {
+      const visitorId = getOrCreateVisitorId()
       const payload = {
         question,
         customer_name: customerName.trim() || null,
         customer_email: customerEmail.trim() || null,
         conversation_id: conversationId || null,
+        visitor_id: visitorId,
       }
       if (effectiveToken) {
         payload.business_token = effectiveToken
@@ -261,7 +285,9 @@ export default function ChatWidgetPage() {
         payload.business_slug = effectiveSlug
       }
 
-      const { data } = await publicApi.post('/chat', payload)
+      const { data } = await publicApi.post('/chat', payload, {
+        headers: { 'X-Visitor-Id': visitorId },
+      })
 
       setConversationId(data.conversation_id)
       setMessages((m) => [
@@ -292,17 +318,24 @@ export default function ChatWidgetPage() {
       }
     } catch (err) {
       console.error('Chat error:', err)
+      const isRateLimited = err.response?.status === 429
       const isTimeout = err.code === 'ECONNABORTED' || err.message?.includes('timeout')
+      const rateLimitText =
+        err.response?.data?.detail ||
+        "You've asked too many questions in a short time. Please wait a minute before asking another question."
       setMessages((m) => [
         ...m,
         {
           role: 'assistant',
-          content: isTimeout
+          content: isRateLimited
+            ? rateLimitText
+            : isTimeout
             ? 'The server is currently waking up from cold start. Please click Send once more in a few seconds!'
             : 'Sorry, I encountered a temporary connection issue. Please try asking again.',
           id: 'err-' + Date.now(),
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           sources: [],
+          is_rate_limited: isRateLimited,
         },
       ])
     } finally {
@@ -424,10 +457,19 @@ export default function ChatWidgetPage() {
                     className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-sm ${
                       isUser
                         ? 'bg-blue-600 text-white rounded-tr-sm'
+                        : msg.is_rate_limited
+                        ? 'bg-amber-50 text-amber-900 border border-amber-300 rounded-tl-sm'
                         : 'bg-white text-slate-800 border border-slate-200/80 rounded-tl-sm'
                     }`}
                   >
                     <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+
+                    {/* AI Confidence Score Badge (0-100 estimated indicator) */}
+                    {!isUser && msg.confidence_score !== undefined && msg.confidence_score !== null && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <ConfidenceBadge score={msg.confidence_score} />
+                      </div>
+                    )}
 
                     {/* Pending fallback indicator */}
                     {msg.is_pending && (

@@ -23,6 +23,7 @@ from app.routes.email_routes import router as email_router
 from app.routes.pending import router as pending_router
 from app.routes.lessons import router as lessons_router
 from app.routes.analytics import router as analytics_router
+from app.routes.settings import router as settings_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
 logger = logging.getLogger("support_brain")
@@ -36,6 +37,9 @@ limiter = Limiter(key_func=get_remote_address, default_limits=[settings.CHAT_RAT
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events with graceful error recovery."""
+    import asyncio
+    from app.services.daily_summary_service import daily_summary_scheduler_loop
+
     logger.info("🚀 Support Brain starting up…")
     # Critical security validation must fail safely during startup if APP_SECRET_KEY is missing or empty
     settings.validate_all()
@@ -44,7 +48,16 @@ async def lifespan(app: FastAPI):
         logger.info("✅ Database ready. App is live.")
     except Exception as e:
         logger.error(f"⚠️ Database initialization note: {e}")
+
+    # Start non-blocking Daily Summary 3:00 PM IST scheduler
+    scheduler_stop = asyncio.Event()
+    scheduler_task = asyncio.create_task(daily_summary_scheduler_loop(scheduler_stop))
     yield
+    scheduler_stop.set()
+    try:
+        await asyncio.wait_for(scheduler_task, timeout=3.0)
+    except Exception:
+        scheduler_task.cancel()
     logger.info("👋 Support Brain shutting down.")
 
 
@@ -122,9 +135,8 @@ async def widget_iframe(token: Optional[str] = None, slug: Optional[str] = None)
     return RedirectResponse(f"{frontend_base}/chat")
 
 
-# Apply rate limit to public chat
-from app.routes.chat import public_chat
-limiter.limit(settings.CHAT_RATE_LIMIT)(public_chat)
+# Note: Public chat enforces the shared PostgreSQL 10-questions/minute sliding window
+# rate limiter directly inside /api/chat (app/services/rate_limit_service.py).
 
 # Include all routers
 app.include_router(auth_router)
@@ -134,6 +146,7 @@ app.include_router(email_router)
 app.include_router(pending_router)
 app.include_router(lessons_router)
 app.include_router(analytics_router)
+app.include_router(settings_router)
 
 
 @app.exception_handler(Exception)

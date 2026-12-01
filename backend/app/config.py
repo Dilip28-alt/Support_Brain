@@ -7,6 +7,7 @@ from pydantic import Field, validator
 from functools import lru_cache
 from typing import Optional
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class Settings(BaseSettings):
     # App Security
     APP_SECRET_KEY: str = Field(default="", description="JWT signing secret")
     TOKEN_ENCRYPTION_KEY: str = Field(default="gY7nK4v2x9L1m8P0q3R5t7U9w2Y4a6C8e0G2i4K6m8O=", description="Fernet key for Gmail token encryption")
+    CRON_SECRET: str = Field(default="", description="Optional shared secret for scheduled daily summary webhook")
 
     # URLs
     FRONTEND_URL: str = Field(default="http://localhost:5173", description="Frontend base URL")

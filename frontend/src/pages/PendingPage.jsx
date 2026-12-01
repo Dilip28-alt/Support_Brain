@@ -13,9 +13,11 @@ import {
   Clock,
   User,
   ShieldCheck,
+  ShieldAlert,
   Sparkles,
   AlertCircle
 } from 'lucide-react'
+import ConfidenceBadge from '../components/ConfidenceBadge.jsx'
 
 // Safely clean and convert HTML content into human-readable text without dangerouslySetInnerHTML
 function cleanDisplayText(text) {
@@ -185,27 +187,64 @@ export default function PendingPage() {
             if (!q || !q.id) return null
             const isEmail = (q.source || '').toLowerCase() === 'email'
             const isResolved = q.status === 'resolved'
+            const sensitiveWords = Array.isArray(q.flagged_sensitive_words) ? q.flagged_sensitive_words : []
+            const isSensitiveFlagged = sensitiveWords.length > 0 || q.routing_reason === 'sensitive_word'
 
             return (
               <div
                 key={q.id}
                 className={`bg-white rounded-2xl border p-5 transition-all shadow-sm ${
-                  isResolved ? 'border-slate-200 bg-slate-50/50' : 'border-slate-200 hover:border-slate-300'
+                  isSensitiveFlagged && !isResolved
+                    ? 'border-rose-300 bg-rose-50/20 ring-1 ring-rose-200'
+                    : isResolved
+                    ? 'border-slate-200 bg-slate-50/50'
+                    : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
+                {/* Red Safety Warning Banner for Sensitive Words (Feature 15) */}
+                {isSensitiveFlagged && (
+                  <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-start gap-2.5">
+                    <ShieldAlert size={17} className="text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-rose-900">
+                        Auto-Send Blocked — Sensitive Word Safety Warning
+                      </p>
+                      <p className="mt-0.5 text-rose-700">
+                        This email was never auto-sent because it matched your configured sensitive word(s):{' '}
+                        {sensitiveWords.length > 0 ? (
+                          sensitiveWords.map((word) => (
+                            <span
+                              key={word}
+                              className="inline-block bg-rose-100 text-rose-900 font-mono font-bold px-2 py-0.5 rounded border border-rose-300 mx-0.5"
+                            >
+                              {word}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="font-semibold">configured safety rule</span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Header row */}
                 <div className="flex items-start justify-between gap-4 mb-3">
                   <div className="flex items-start gap-3">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isEmail ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'
+                        isSensitiveFlagged
+                          ? 'bg-rose-100 text-rose-700'
+                          : isEmail
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'bg-purple-100 text-purple-700'
                       }`}
                     >
-                      {isEmail ? <Mail size={18} /> : <MessageSquare size={18} />}
+                      {isSensitiveFlagged ? <ShieldAlert size={18} /> : isEmail ? <Mail size={18} /> : <MessageSquare size={18} />}
                     </div>
 
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
                         <span
                           className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
                             isEmail ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-purple-50 text-purple-700 border border-purple-200'
@@ -213,6 +252,9 @@ export default function PendingPage() {
                         >
                           via {q.source}
                         </span>
+                        {q.confidence_score !== null && q.confidence_score !== undefined && (
+                          <ConfidenceBadge score={q.confidence_score} />
+                        )}
                         <span className="text-xs text-slate-400 flex items-center gap-1">
                           <Clock size={11} />
                           {q.created_at ? new Date(q.created_at).toLocaleString() : 'Recently'}

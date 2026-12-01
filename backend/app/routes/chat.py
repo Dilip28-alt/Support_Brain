@@ -104,8 +104,56 @@ async def public_chat(
     """
     Public customer chat endpoint — no auth required.
     Validates business via public widget token or slug.
-    Never trusts raw business_id.
+    Enforces strict 10 questions/minute rolling window spam guard per visitor per business
+    BEFORE any AI/RAG processing. Never trusts raw business_id.
     """
+    from app.services.rate_limit_service import (
+        build_visitor_key,
+        check_and_record_chat_rate_limit,
+        FRIENDLY_RATE_LIMIT_MESSAGE,
+    )
+
+    # 1. Resolve business first so rate limit is strictly isolated per business
+    business = None
+    if chat_req.business_token and chat_req.business_token.strip():
+        res = await db.execute(
+            select(Business).where(
+                Business.widget_token == chat_req.business_token.strip(),
+                Business.is_active == True,
+            )
+        )
+        business = res.scalar_one_or_none()
+    if not business and chat_req.business_slug and chat_req.business_slug.strip():
+        clean_slug = chat_req.business_slug.strip()
+        res = await db.execute(
+            select(Business).where(
+                Business.slug.ilike(clean_slug),
+                Business.is_active == True,
+            )
+        )
+        business = res.scalar_one_or_none()
+        if not business:
+            alt = await db.execute(select(Business).where(Business.slug.ilike(clean_slug)))
+            business = alt.scalar_one_or_none()
+
+    if not business:
+        identifier = chat_req.business_token or chat_req.business_slug or "unspecified"
+        raise HTTPException(404, f"Business identifier '{identifier}' is invalid or unauthorized")
+
+    # 2. Enforce shared 10-questions-per-60-seconds rolling window rate limit
+    visitor_key = build_visitor_key(request=request, visitor_id=chat_req.visitor_id)
+    allowed, retry_after = await check_and_record_chat_rate_limit(
+        db=db,
+        business_id=business.id,
+        visitor_key=visitor_key,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=FRIENDLY_RATE_LIMIT_MESSAGE,
+            headers={"Retry-After": str(retry_after)},
+        )
+
     try:
         return await handle_chat(
             db=db,

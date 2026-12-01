@@ -1,11 +1,12 @@
 """
 Pydantic schemas for Chat, Conversations, and Messages.
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from uuid import UUID
 from datetime import datetime
 from app.models.models import MessageRole
+from app.services.confidence_service import normalize_confidence_pct
 
 
 class ChatRequest(BaseModel):
@@ -15,6 +16,7 @@ class ChatRequest(BaseModel):
     customer_name: Optional[str] = None
     customer_email: Optional[str] = None
     conversation_id: Optional[UUID] = None
+    visitor_id: Optional[str] = Field(None, max_length=64)
 
 
 class PublicBusinessInfo(BaseModel):
@@ -54,7 +56,8 @@ class ChatResponse(BaseModel):
     answer: str
     source_chunks: List[SourceChunk]
     lesson_used: Optional[UUID]
-    confidence_score: Optional[float]
+    confidence_score: Optional[int] = Field(None, ge=0, le=100)
+    confidence_note: str = "Estimated confidence indicator based on knowledge grounding"
     is_pending: bool
 
 
@@ -63,7 +66,13 @@ class MessageResponse(BaseModel):
     role: MessageRole
     content: str
     source_chunks: Optional[str]   # JSON string
+    confidence_score: Optional[int] = None
     created_at: datetime
+
+    @field_validator("confidence_score", mode="before")
+    @classmethod
+    def coerce_confidence(cls, v):
+        return normalize_confidence_pct(v)
 
     class Config:
         from_attributes = True

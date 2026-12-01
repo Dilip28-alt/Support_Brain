@@ -316,41 +316,30 @@ def compute_confidence_score(
     chunks: Optional[List[str]] = None,
 ) -> float:
     """
-    Compute a grounded confidence score based on:
-    - top semantic similarity score (primary signal)
-    - whether the answer is the fallback phrase or indicates missing/insufficient info
-    - topical keyword grounding between question and retrieved chunks
-    
-    Returns 0.0–1.0. Does NOT use self-reported LLM confidence.
+    Compute a grounded confidence score (0.0–1.0) delegating to the unified
+    confidence_service. Does NOT use self-reported LLM confidence.
     """
-    FALLBACKS = [
-        "Thank you! The team will reply to you soon.",
-        "Thank you for reaching out. Our team will review your inquiry and respond shortly.",
-    ]
-    if any(answer.strip() == fb for fb in FALLBACKS):
-        return 0.0
+    from app.services.confidence_service import compute_grounded_confidence
+    score_100 = compute_grounded_confidence(
+        question=question,
+        answer=answer,
+        top_similarity_override=top_similarity,
+        chunks_override=chunks,
+    )
+    return round(score_100 / 100.0, 4)
 
-    ans_lower = answer.lower()
-    negative_signals = [
-        "do not provide", "does not provide", "do not offer", "does not offer",
-        "do not have information", "no information", "not mentioned in",
-        "outside our documentation", "review your inquiry", "review your request",
-        "cannot answer", "unable to provide", "team will review", "team will respond",
-    ]
-    if any(sig in ans_lower for sig in negative_signals):
-        return 0.0
 
-    # Grounding check: ensure substantive subject matter of query exists in chunks
-    if chunks:
-        import re
-        stop_words = {"does", "what", "have", "provide", "provides", "about", "your", "with", "from", "that", "this", "help", "please", "thanks", "thank"}
-        substantive_query = {w for w in re.findall(r'\b\w{4,}\b', question.lower()) if w not in stop_words}
-        if substantive_query:
-            all_chunk_words = set(re.findall(r'\b\w{4,}\b', " ".join(chunks).lower()))
-            overlap = substantive_query & all_chunk_words
-            if not overlap and top_similarity < 0.75:
-                # Completely ungrounded query topic
-                return 0.0
-
-    score = min(top_similarity, 1.0)
-    return round(score, 4)
+def compute_confidence_score_100(
+    question: str,
+    answer: str,
+    knowledge_results: Optional[List[dict]] = None,
+    lesson_similarity: Optional[float] = None,
+) -> int:
+    """Return the unified 0–100 integer estimated confidence indicator."""
+    from app.services.confidence_service import compute_grounded_confidence
+    return compute_grounded_confidence(
+        question=question,
+        answer=answer,
+        knowledge_results=knowledge_results,
+        lesson_similarity=lesson_similarity,
+    )

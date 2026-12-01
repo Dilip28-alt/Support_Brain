@@ -33,3 +33,5 @@ services:
         sync: false
       - key: GMAIL_REDIRECT_URI
         sync: false
+      - key: CRON_SECRET
+        sync: false

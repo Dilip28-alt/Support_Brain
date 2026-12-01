@@ -1,11 +1,12 @@
 """
 Pydantic schemas for Email integration.
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from uuid import UUID
 from datetime import datetime
 from app.models.models import EmailProcessingMode, EmailMessageStatus
+from app.services.safety_service import parse_sensitive_words
 
 
 class EmailAccountResponse(BaseModel):
@@ -60,11 +61,19 @@ class EmailMessageResponse(BaseModel):
     recipient: Optional[str]
     body_text: Optional[str]
     draft_reply: Optional[str]
+    confidence_score: Optional[int] = None
+    auto_sent: bool = False
+    sensitive_words_triggered: List[str] = []
     status: EmailMessageStatus
     related_message_id: Optional[UUID] = None
     received_at: Optional[datetime]
     sent_at: Optional[datetime]
     created_at: datetime
+
+    @field_validator("sensitive_words_triggered", mode="before")
+    @classmethod
+    def coerce_sensitive_words(cls, v):
+        return parse_sensitive_words(v)
 
     class Config:
         from_attributes = True

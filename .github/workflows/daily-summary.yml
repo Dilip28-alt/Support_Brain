@@ -1,0 +1,26 @@
+name: Daily Summary Email (3:00 PM IST)
+
+on:
+  schedule:
+    # 09:30 UTC == 15:00 (3:00 PM) IST every day
+    - cron: '30 9 * * *'
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+
+jobs:
+  send-daily-summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Daily Summary Endpoint on Render Backend
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BACKEND_URL: ${{ secrets.BACKEND_URL || 'https://support-brain-api.onrender.com' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret is not configured in GitHub repository secrets."
+            exit 1
+          fi
+          echo "Triggering scheduled daily summary at $(date -u)..."
+          curl -sS -f -m 90 -X POST \
+            -H "X-Cron-Secret: $CRON_SECRET" \
+            "${BACKEND_URL}/api/analytics/daily-summary/run-scheduled"
+          echo ""

@@ -5,8 +5,9 @@ import toast from 'react-hot-toast'
 import {
   Mail, ExternalLink, Loader2, Send, CheckCircle, Edit2,
   Settings2, Plus, Sparkles, RefreshCw, Trash2, ArrowDownLeft,
-  ArrowUpRight, AlertCircle, ShieldCheck, Zap
+  ArrowUpRight, AlertCircle, ShieldCheck, Zap, ShieldAlert
 } from 'lucide-react'
+import ConfidenceBadge from '../components/ConfidenceBadge.jsx'
 
 export default function EmailPage() {
   const [accounts, setAccounts] = useState([])
@@ -536,7 +537,15 @@ export default function EmailPage() {
                     </div>
                   </div>
 
-                  <div className="shrink-0">
+                  <div className="shrink-0 flex items-center gap-2">
+                    {email.confidence_score !== null && email.confidence_score !== undefined && !isOutgoing && (
+                      <ConfidenceBadge score={email.confidence_score} />
+                    )}
+                    {email.auto_sent && (
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        Auto-Sent
+                      </span>
+                    )}
                     <span
                       className={
                         email.status === 'sent'
@@ -553,6 +562,26 @@ export default function EmailPage() {
                   </div>
                 </div>
 
+                {/* Sensitive Word Safety Block Warning */}
+                {!isOutgoing && Array.isArray(email.sensitive_words_triggered) && email.sensitive_words_triggered.length > 0 && (
+                  <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+                    <ShieldAlert size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold">Auto-Send Blocked (Sensitive Word Safety Rule):</span>{' '}
+                      Detected word(s):{' '}
+                      {email.sensitive_words_triggered.map((w) => (
+                        <span
+                          key={w}
+                          className="inline-block bg-rose-100 text-rose-900 font-mono font-semibold px-1.5 py-0.5 rounded border border-rose-300 mx-0.5"
+                        >
+                          {w}
+                        </span>
+                      ))}
+                      — Routed to Pending for owner review.
+                    </div>
+                  </div>
+                )}
+
                 {/* Email Body */}
                 <div className="bg-white rounded-lg p-3 text-sm text-gray-800 border border-gray-100 mb-3 whitespace-pre-wrap">
                   <p className="text-xs text-gray-400 mb-1 font-semibold uppercase">
@@ -564,12 +593,17 @@ export default function EmailPage() {
                 {/* AI Draft Answer from Brain (Review Mode) */}
                 {!isOutgoing && email.draft_reply && email.status !== 'sent' && (
                   <div className="mt-3 p-4 bg-brand-50/50 rounded-xl border border-brand-100">
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                       <label className="text-xs font-semibold text-brand-900 flex items-center gap-1.5">
                         <Sparkles size={14} className="text-brand-600" /> AI Draft Reply
                         (Generated from Knowledge Brain)
                       </label>
-                      <span className="text-xs text-brand-600">Review & Edit</span>
+                      <div className="flex items-center gap-2">
+                        {email.confidence_score !== null && email.confidence_score !== undefined && (
+                          <ConfidenceBadge score={email.confidence_score} />
+                        )}
+                        <span className="text-xs text-brand-600">Review & Edit</span>
+                      </div>
                     </div>
 
                     <textarea
