@@ -73,9 +73,13 @@ async def add_url(
 ):
     try:
         source = await ingest_url(db, current_user.business_id, data.url, data.title)
+        return source
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(422, f"Failed to fetch URL: {str(e)}")
-    return source
+        import logging
+        logging.getLogger("support_brain").error(f"Error in add_url: {e}", exc_info=True)
+        raise HTTPException(422, f"Failed to import website URL: {str(e)}")
 
 
 @router.get("/sources", response_model=List[KnowledgeSourceResponse])

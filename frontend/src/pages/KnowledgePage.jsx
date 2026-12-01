@@ -3,7 +3,7 @@ import api from '../services/api.js'
 import toast from 'react-hot-toast'
 import {
   Upload, Globe, FileText, Trash2, RefreshCw, Loader2,
-  ChevronDown, ChevronUp, Brain, Edit2, X, Check, Eye
+  ChevronDown, ChevronUp, Brain, Edit2, X, Check, Eye, ExternalLink, AlertCircle
 } from 'lucide-react'
 
 function SourceBadge({ type }) {
@@ -25,6 +25,7 @@ export default function KnowledgePage() {
   const [activeTab, setActiveTab]     = useState('text')
   const [text, setText]               = useState({ title: '', content: '' })
   const [url, setUrl]                 = useState({ url: '', title: '' })
+  const [urlError, setUrlError]       = useState(null)
   const [submitting, setSubmitting]   = useState(false)
   const [expandedSource, setExpandedSource] = useState(null)
   const [chunks, setChunks]           = useState({})
@@ -64,13 +65,19 @@ export default function KnowledgePage() {
   const submitUrl = async (e) => {
     e.preventDefault()
     setSubmitting(true)
+    setUrlError(null)
     try {
-      await api.post('/knowledge/url', url)
+      await api.post('/knowledge/url', {
+        url: url.url.trim(),
+        title: url.title.trim() || undefined,
+      })
       toast.success('Website content scraped, chunked and embedded!')
       setUrl({ url: '', title: '' })
       loadSources()
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to scrape URL')
+      const detail = err.response?.data?.detail || 'Failed to fetch website URL'
+      setUrlError(detail)
+      toast.error(detail)
     } finally {
       setSubmitting(false)
     }
@@ -232,6 +239,12 @@ export default function KnowledgePage() {
         {/* URL Form */}
         {activeTab === 'url' && (
           <form onSubmit={submitUrl} className="space-y-4">
+            {urlError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+                <AlertCircle size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                <span>{urlError}</span>
+              </div>
+            )}
             <div>
               <label className="text-xs font-semibold text-slate-700 block mb-1">Website URL</label>
               <input
@@ -240,9 +253,9 @@ export default function KnowledgePage() {
                 type="url"
                 required
                 value={url.url}
-                onChange={e => setUrl(u => ({ ...u, url: e.target.value }))}
+                onChange={e => { setUrl(u => ({ ...u, url: e.target.value })); setUrlError(null) }}
               />
-              <span className="text-[11px] text-slate-400 mt-1 block">Protected by SSRF validation filters.</span>
+              <span className="text-[11px] text-slate-400 mt-1 block">Protected by SSRF validation filters (including redirects).</span>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-700 block mb-1">Source Title (Optional)</label>
@@ -329,6 +342,18 @@ export default function KnowledgePage() {
                     <h3 className="font-semibold text-slate-900 text-sm truncate" title={src.title}>
                       {src.title || src.file_name || src.source_url}
                     </h3>
+                    {src.source_url && /^https?:\/\//i.test(src.source_url) && (
+                      <a
+                        href={src.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 hover:underline mt-0.5 max-w-full truncate"
+                      >
+                        <Globe size={11} className="shrink-0" />
+                        <span className="truncate">{src.source_url}</span>
+                        <ExternalLink size={10} className="shrink-0" />
+                      </a>
+                    )}
                     <p className="text-xs text-slate-400 mt-1">
                       Added on {new Date(src.created_at).toLocaleDateString()} · Source ID: <span className="font-mono text-slate-500">{src.id.slice(0, 8)}...</span>
                     </p>

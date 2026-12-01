@@ -10,7 +10,7 @@ from sqlalchemy import select, delete, update
 from app.models.models import KnowledgeSource, KnowledgeChunk, KnowledgeSourceType
 from app.ai.gemini_client import get_embedding
 from app.utils.text_processing import chunk_text, clean_text
-from app.utils.security import validate_public_url
+from app.utils.security import validate_public_url, safe_fetch_public_url
 from app.config import get_settings
 import logging
 import io
@@ -79,35 +79,64 @@ async def ingest_pdf(
     return source
 
 
+MAX_EXTRACTED_URL_CHARS = 50000  # Keep very large pages bounded (~15-20 chunks) for fast embedding
+
+
 async def ingest_url(
     db: AsyncSession,
     business_id: UUID,
     url: str,
     title: Optional[str] = None,
 ) -> KnowledgeSource:
-    """Scrape a URL and ingest its readable content safely with SSRF protection."""
-    url = validate_public_url(url)
+    """Fetch a public webpage with per-hop SSRF validation, clean HTML, chunk, and embed."""
+    from fastapi import HTTPException
 
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-        response = await client.get(url, headers={"User-Agent": "SupportBrainBot/1.0"})
-        response.raise_for_status()
+    final_url, html_text, content_type = await safe_fetch_public_url(url)
 
-    soup = BeautifulSoup(response.text, "lxml")
+    if "text/plain" in content_type:
+        content = clean_text(html_text)
+        detected_title = None
+    else:
+        soup = BeautifulSoup(html_text, "lxml")
+        detected_title = (
+            soup.title.string.strip()
+            if soup.title and soup.title.string and soup.title.string.strip()
+            else None
+        )
 
-    # Remove scripts, styles, and nav elements
-    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "iframe"]):
-        tag.decompose()
+        # Remove non-content scripts, styles, navigation, and boilerplate elements
+        for tag in soup(["script", "style", "nav", "header", "footer", "aside", "iframe", "noscript", "svg", "form", "button"]):
+            tag.decompose()
+        for noisy in soup.select(".mw-editsection, .navbox, .reflist, .reference, .mw-jump-link, .vector-header-container, .catlinks"):
+            noisy.decompose()
 
-    content = soup.get_text(separator="\n")
-    content = clean_text(content)
+        # Prefer main article container when available (e.g., Wikipedia #mw-content-text, <main>, <article>)
+        main_container = (
+            soup.find(id="mw-content-text")
+            or soup.find("main")
+            or soup.find("article")
+            or soup.body
+            or soup
+        )
+        content = main_container.get_text(separator="\n")
+        content = clean_text(content)
 
-    page_title = title or (soup.title.string.strip() if soup.title else url)
+    if not content or len(content.strip()) < 10:
+        raise HTTPException(
+            status_code=422,
+            detail="The webpage was fetched, but no readable text content could be extracted (it may require JavaScript rendering).",
+        )
+
+    if len(content) > MAX_EXTRACTED_URL_CHARS:
+        content = content[:MAX_EXTRACTED_URL_CHARS].rsplit(" ", 1)[0]
+
+    page_title = (title.strip() if title and title.strip() else None) or detected_title or final_url
 
     source = KnowledgeSource(
         business_id=business_id,
         source_type=KnowledgeSourceType.url,
-        title=page_title,
-        source_url=url,
+        title=page_title[:500],
+        source_url=final_url,
         original_content=content,
     )
     db.add(source)
