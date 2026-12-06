@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"⚠️ Database initialization note: {e}")
 
-    # Start non-blocking Daily Summary 3:00 PM IST scheduler
+    # Start non-blocking Daily Summary 9:00 AM IST scheduler
     scheduler_stop = asyncio.Event()
     scheduler_task = asyncio.create_task(daily_summary_scheduler_loop(scheduler_stop))
     yield
