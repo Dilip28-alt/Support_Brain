@@ -266,7 +266,7 @@ async def preview_daily_summary(
     logs = logs_res.scalars().all()
     return {
         "metrics": metrics,
-        "schedule": "Daily at 3:00 PM IST (Asia/Kolkata)",
+        "schedule": "Daily at 9:00 AM IST (Asia/Kolkata)",
         "recent_deliveries": [
             {
                 "id": str(l.id),
@@ -310,7 +310,7 @@ async def trigger_scheduled_daily_summaries(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    External cron endpoint (e.g., GitHub Actions at 09:30 UTC / 3:00 PM IST).
+    External cron endpoint (e.g., GitHub Actions at 03:30 UTC / 9:00 AM IST).
     Requires X-Cron-Secret header matching CRON_SECRET (or APP_SECRET_KEY if CRON_SECRET unset).
     DB unique constraint guarantees zero duplicate sends even if in-app scheduler also ran.
     """

@@ -1,9 +1,9 @@
-name: Daily Summary Email (3:00 PM IST)
+name: Daily Summary Email (9:00 AM IST)
 
 on:
   schedule:
-    # 09:30 UTC == 15:00 (3:00 PM) IST every day
-    - cron: '30 9 * * *'
+    # 03:30 UTC == 09:00 (9:00 AM) IST every day
+    - cron: '30 3 * * *'
   workflow_dispatch: # Allows manual trigger from GitHub Actions tab
 
 jobs:

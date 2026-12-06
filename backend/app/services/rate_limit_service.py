@@ -1,7 +1,7 @@
 """
 Chat Spam Guard Rate-Limiting Service (Bonus Feature — Step 18).
 
-Enforces a strict rolling 60-second limit of at most 5 chat messages per
+Enforces a strict rolling 60-second limit of at most 10 chat questions per
 visitor per business across all workers/instances using PostgreSQL (`chat_rate_limits`),
 with a safe in-memory fallback if rate-limit DB storage encounters a transient error.
 """
@@ -23,7 +23,7 @@ from app.models.models import ChatRateLimit
 
 logger = logging.getLogger(__name__)
 
-MAX_QUESTIONS_PER_WINDOW = 5
+MAX_QUESTIONS_PER_WINDOW = 10
 WINDOW_SECONDS = 60
 FRIENDLY_RATE_LIMIT_MESSAGE = (
     "You've asked too many questions in a short time. "

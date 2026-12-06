@@ -187,7 +187,7 @@ export default function AnalyticsPage() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-gray-500 flex items-center gap-1 bg-white border border-gray-200 px-3 py-1.5 rounded-lg">
             <Clock size={13} className="text-blue-600" />
-            Daily Summary: <strong>3:00 PM IST</strong>
+            Daily Summary: <strong>9:00 AM IST</strong>
           </span>
           <button
             onClick={handleSendSummaryNow}
@@ -299,7 +299,7 @@ export default function AnalyticsPage() {
               <div>
                 <h2 className="text-base font-semibold text-gray-900">Daily Summary Email Digest</h2>
                 <p className="text-xs text-gray-500">
-                  Reporting Period: <strong>{summaryPreview.metrics.reporting_period}</strong> · Scheduled daily at 3:00 PM IST
+                  Reporting Period: <strong>{summaryPreview.metrics.reporting_period}</strong> · Scheduled daily at 9:00 AM IST
                 </p>
               </div>
             </div>

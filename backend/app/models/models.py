@@ -75,7 +75,7 @@ class Business(Base):
     # Bonus Features (Steps 14, 15, 17)
     confidence_threshold = Column(Integer, default=70, nullable=False)        # 0–100 threshold for Gmail Auto Mode
     never_auto_send_words = Column(Text, default="[]", nullable=False)       # JSON list of sensitive words
-    daily_summary_enabled = Column(Boolean, default=True, nullable=False)    # 3:00 PM IST daily summary toggle
+    daily_summary_enabled = Column(Boolean, default=True, nullable=False)    # 9:00 AM IST daily summary toggle
     daily_summary_email = Column(String(255), nullable=True)                 # Optional override recipient email
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
@@ -348,7 +348,7 @@ class EmailProcessingLog(Base):
 
 
 class DailySummaryLog(Base):
-    """Tracks scheduled (3:00 PM IST) and manual ('Send now') daily summary deliveries."""
+    """Tracks scheduled (9:00 AM IST) and manual ('Send now') daily summary deliveries."""
     __tablename__ = "daily_summary_logs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

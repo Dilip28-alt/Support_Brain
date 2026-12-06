@@ -19,7 +19,7 @@ class BusinessSettingsResponse(BaseModel):
 class BusinessSettingsUpdate(BaseModel):
     confidence_threshold: Optional[int] = Field(None, ge=0, le=100, description="Auto-send confidence threshold (0-100)")
     never_auto_send_words: Optional[List[str]] = Field(None, description="Words that prevent automatic email sending")
-    daily_summary_enabled: Optional[bool] = Field(None, description="Enable/disable daily 3:00 PM IST summary email")
+    daily_summary_enabled: Optional[bool] = Field(None, description="Enable/disable daily 9:00 AM IST summary email")
     daily_summary_email: Optional[str] = Field(None, max_length=255, description="Optional override recipient email for daily summaries")
 
     @field_validator("daily_summary_email")

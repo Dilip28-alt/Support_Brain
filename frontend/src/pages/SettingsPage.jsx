@@ -320,7 +320,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* Feature 17: Daily Summary Email Settings (3:00 PM IST) */}
+        {/* Feature 17: Daily Summary Email Settings (9:00 AM IST) */}
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -328,7 +328,7 @@ export default function SettingsPage() {
                 <Mail size={20} />
               </div>
               <div>
-                <h2 className="text-base font-semibold text-slate-900">Daily Summary Email (3:00 PM IST)</h2>
+                <h2 className="text-base font-semibold text-slate-900">Daily Summary Email (9:00 AM IST)</h2>
                 <p className="text-xs text-slate-500">
                   Receive an automated daily digest of pending questions, auto-sent emails, bad answers, and your top knowledge gap.
                 </p>
@@ -352,7 +352,7 @@ export default function SettingsPage() {
                 onChange={(e) => setDailySummaryEnabled(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <span className="font-medium">Automatically send daily summary at 3:00 PM IST</span>
+              <span className="font-medium">Automatically send daily summary at 9:00 AM IST</span>
             </label>
 
             <div className="flex flex-wrap items-end gap-3">

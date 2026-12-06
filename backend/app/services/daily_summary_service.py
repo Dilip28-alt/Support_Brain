@@ -1,12 +1,12 @@
 """
-Daily Summary Email Service & 3:00 PM IST Scheduler (Bonus Feature — Step 17).
+Daily Summary Email Service & 9:00 AM IST Scheduler (Bonus Feature — Step 17).
 
 Generates and sends a mobile-friendly HTML daily summary email to the business owner
 via the business's connected Gmail OAuth (or SMTP) inbox.
 
 Reporting Period:
-  - Previous calendar day in IST (Asia/Kolkata, 00:00:00 to 23:59:59.999999 IST),
-    converted to UTC when querying database timestamps.
+  - Rolling last 24 hours in IST (Asia/Kolkata), converted to UTC when querying
+    database timestamps (at 9:00 AM IST this covers yesterday 9:00 AM -> today 9:00 AM IST).
   - Report date key (`report_date`) is the scheduled run date in IST (YYYY-MM-DD),
     guaranteeing at most one scheduled summary per business per IST day across
     multiple workers, restarts, or overlapping cron triggers.
@@ -47,7 +47,7 @@ MANUAL_COOLDOWN_SECONDS = 15
 def get_ist_reporting_window(reference_now_ist: Optional[datetime] = None) -> Tuple[str, str, datetime, datetime]:
     """
     Compute the rolling last-24-hours reporting window in IST.
-    - At the 3:00 PM IST scheduled run, this covers yesterday 3:00 PM IST -> today 3:00 PM IST
+    - At the 9:00 AM IST scheduled run, this covers yesterday 9:00 AM IST -> today 9:00 AM IST
       (a clean 24-hour cycle with zero gaps or overlaps between consecutive daily emails).
     - When triggered via 'Send Now' or previewed in Analytics, it immediately reflects
       all Auto-Sent emails, Bad Answers, and Knowledge Gaps from the last 24 hours.
@@ -294,7 +294,7 @@ def render_daily_summary_email(
           </tr>
           <tr>
             <td style="padding:16px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;text-align:center;">
-              Sent automatically by Support Brain · Daily 3:00 PM IST Report
+              Sent automatically by Support Brain · Daily 9:00 AM IST Report
             </td>
           </tr>
         </table>
@@ -496,12 +496,12 @@ async def run_scheduled_daily_summaries(
     force: bool = False,
 ) -> Dict[str, Any]:
     """
-    Execute scheduled 3:00 PM IST daily summaries for all eligible active businesses.
-    - When `force=False`, only runs if current IST time >= 15:00.
+    Execute scheduled 9:00 AM IST daily summaries for all eligible active businesses.
+    - When `force=False`, only runs if current IST time >= 09:00.
     - Safe against multiple workers, restarts, and overlapping executions via DB unique index.
     """
     now_ist = reference_now_ist.astimezone(IST) if reference_now_ist else datetime.now(IST)
-    if not force and now_ist.hour < 15:
+    if not force and now_ist.hour < 9:
         return {
             "status": "skipped_before_schedule",
             "ist_time": now_ist.isoformat(),
@@ -588,15 +588,15 @@ async def run_scheduled_daily_summaries(
 async def daily_summary_scheduler_loop(stop_event: asyncio.Event):
     """
     Non-blocking background scheduler loop started in FastAPI lifespan.
-    Checks every 60 seconds whether it is >= 3:00 PM IST and triggers any unsent
+    Checks every 60 seconds whether it is >= 9:00 AM IST and triggers any unsent
     daily summaries safely (deduplicated at PostgreSQL level).
     """
     from app.database import AsyncSessionLocal
-    logger.info("🕒 Daily Summary 3:00 PM IST scheduler started.")
+    logger.info("🕒 Daily Summary 9:00 AM IST scheduler started.")
     while not stop_event.is_set():
         try:
             now_ist = datetime.now(IST)
-            if now_ist.hour >= 15:
+            if now_ist.hour >= 9:
                 async with AsyncSessionLocal() as session:
                     summary_res = await run_scheduled_daily_summaries(session, reference_now_ist=now_ist)
                     if summary_res.get("sent", 0) > 0:
