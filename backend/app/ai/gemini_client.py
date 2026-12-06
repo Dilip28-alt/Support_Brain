@@ -24,9 +24,12 @@ EMBEDDING_MODEL = "models/gemini-embedding-001"
 EMBEDDING_DIM = 768
 
 
-def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> List[float]:
+def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> Optional[List[float]]:
     """
     Generate a 768-dim embedding vector using verified Gemini embedding models.
+    Returns None gracefully if the Gemini embedding API is geo-restricted,
+    quota-exhausted, or temporarily unreachable so search can fall back to
+    PostgreSQL lexical retrieval without crashing with HTTP 500.
     """
     text = text.strip()
     if not text:
@@ -36,6 +39,7 @@ def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> List[floa
     if not model_name.startswith("models/"):
         model_name = f"models/{model_name}"
 
+    result = None
     try:
         result = genai.embed_content(
             model=model_name,
@@ -44,12 +48,28 @@ def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> List[floa
             output_dimensionality=EMBEDDING_DIM,
         )
     except Exception as e:
+        err_str = str(e)
+        if (
+            "location is not supported" in err_str.lower()
+            or "429" in err_str
+            or "quota" in err_str.lower()
+            or "api key" in err_str.lower()
+        ):
+            logger.warning(f"Gemini embed_content unavailable ({err_str[:120]}); using lexical fallback.")
+            return None
         logger.warning(f"embed_content with output_dimensionality failed ({e}), retrying default: {model_name}")
-        result = genai.embed_content(
-            model=model_name,
-            content=text,
-            task_type=task_type,
-        )
+        try:
+            result = genai.embed_content(
+                model=model_name,
+                content=text,
+                task_type=task_type,
+            )
+        except Exception as e2:
+            logger.warning(f"Gemini embed_content fallback failed ({str(e2)[:120]}); using lexical fallback.")
+            return None
+
+    if not result or "embedding" not in result:
+        return None
 
     emb = result["embedding"]
     if len(emb) > EMBEDDING_DIM:
@@ -98,8 +118,13 @@ def _get_gen_model():
 
 def call_ollama(prompt: str) -> str:
     """Send prompt to local/cloud Ollama endpoint with fast fail if offline."""
+    import os
+    base = (settings.OLLAMA_BASE_URL or "http://localhost:11434").rstrip("/")
+    # On Render cloud servers, localhost Ollama is never installed — skip immediately
+    if (os.getenv("RENDER") == "true" or os.getenv("RENDER_EXTERNAL_URL")) and ("localhost" in base or "127.0.0.1" in base):
+        return ""
     model = settings.OLLAMA_MODEL or "gemma4:31b-cloud"
-    url = f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate"
+    url = f"{base}/api/generate"
     payload = {
         "model": model,
         "prompt": prompt,
@@ -137,10 +162,15 @@ def call_gemini(prompt: str) -> str:
         except Exception as e:
             err_str = str(e)
             logger.warning(f"Gemini model {model_name} failed: {err_str[:120]}")
-            # If project quota exceeded (429), break immediately — do not loop and freeze
-            if "429" in err_str or "Quota exceeded" in err_str or "ResourceExhausted" in type(e).__name__:
-                logger.warning("Gemini daily quota limit reached on this API key. Using grounded knowledge fallback.")
-                break
+            # If project quota exceeded (429) or geo-restricted, break immediately — do not loop and freeze
+            if (
+                "429" in err_str
+                or "Quota exceeded" in err_str
+                or "ResourceExhausted" in type(e).__name__
+                or "location is not supported" in err_str.lower()
+            ):
+                logger.warning("Gemini API unavailable/restricted on this host. Using grounded knowledge fallback.")
+                return ""
             continue
 
     # Fallback to direct HTTP REST with fast timeout
@@ -223,15 +253,17 @@ def generate_answer(
 
     answer = call_llm(prompt)
     if not answer or not answer.strip():
-        # Fallback if external LLM generation is temporarily offline or rate-limited:
+        # Fallback if external LLM generation is temporarily offline, geo-restricted, or rate-limited:
         import re
         stop_words = {"does", "what", "have", "provide", "provides", "about", "your", "with", "from", "that", "this", "help", "please", "thanks", "thank"}
         stop_words |= set(re.findall(r'\b\w+\b', business_name.lower()))
         substantive_query = {w for w in re.findall(r'\b\w{4,}\b', question.lower()) if w not in stop_words}
+        query_stems = {w.rstrip("s") for w in substantive_query}
         matched = False
         for chunk in knowledge_chunks:
-            chunk_words = set(re.findall(r'\b\w{4,}\b', chunk.lower()))
-            if substantive_query & chunk_words:
+            chunk_words = set(re.findall(r'\b\w{3,}\b', chunk.lower()))
+            chunk_stems = {w.rstrip("s") for w in chunk_words}
+            if (substantive_query & chunk_words) or (query_stems & chunk_stems):
                 matched = True
                 break
         if not matched:
@@ -290,16 +322,18 @@ def generate_email_reply(
 
     reply = call_llm(prompt)
     if not reply or not reply.strip():
-        # Fallback if external LLM generation is temporarily offline or rate-limited:
+        # Fallback if external LLM generation is temporarily offline, geo-restricted, or rate-limited:
         # Only use knowledge chunk if there is meaningful topical overlap, else return FALLBACK
         import re
         stop_words = {"does", "what", "have", "provide", "provides", "about", "your", "with", "from", "that", "this", "help", "please", "thanks", "thank"}
         stop_words |= set(re.findall(r'\b\w+\b', business_name.lower()))
         substantive_query = {w for w in re.findall(r'\b\w{4,}\b', customer_email_body.lower()) if w not in stop_words}
+        query_stems = {w.rstrip("s") for w in substantive_query}
         matched = False
         for chunk in knowledge_chunks:
-            chunk_words = set(re.findall(r'\b\w{4,}\b', chunk.lower()))
-            if substantive_query & chunk_words:
+            chunk_words = set(re.findall(r'\b\w{3,}\b', chunk.lower()))
+            chunk_stems = {w.rstrip("s") for w in chunk_words}
+            if (substantive_query & chunk_words) or (query_stems & chunk_stems):
                 matched = True
                 break
         if not matched:

@@ -515,16 +515,49 @@ async def run_scheduled_daily_summaries(
         )
     )
     businesses = biz_res.scalars().all()
+    today_date_str = now_ist.strftime("%Y-%m-%d")
+
+    # Pre-fetch businesses that already attempted a scheduled run today (sent, pending, or failed)
+    # so broken/expired OAuth accounts do NOT spam retries every 60 seconds.
+    attempted_biz_ids = set()
+    if not force:
+        att_res = await db.execute(
+            select(DailySummaryLog.business_id).where(
+                DailySummaryLog.report_date == today_date_str,
+                DailySummaryLog.trigger_type == "scheduled",
+                DailySummaryLog.status.in_(["pending", "sent", "failed"]),
+            )
+        )
+        attempted_biz_ids = {row[0] for row in att_res.fetchall()}
 
     results = {"sent": 0, "already_sent": 0, "skipped_no_account": 0, "failed": 0, "details": []}
     for biz in businesses:
+        if not force and biz.id in attempted_biz_ids:
+            results["already_sent"] += 1
+            continue
+
         acc_res = await db.execute(
             select(EmailAccount).where(
                 EmailAccount.business_id == biz.id,
                 EmailAccount.status == EmailAccountStatus.connected,
             )
         )
-        if not acc_res.scalars().first():
+        account = acc_res.scalars().first()
+        if not account:
+            results["skipped_no_account"] += 1
+            continue
+
+        # Skip incomplete Gmail accounts that have neither SMTP creds nor a refresh token
+        is_smtp = False
+        if account.encrypted_access_token:
+            from app.utils.encryption import decrypt_token
+            try:
+                raw_creds = json.loads(decrypt_token(account.encrypted_access_token))
+                if raw_creds.get("provider") == "smtp_imap":
+                    is_smtp = True
+            except Exception:
+                pass
+        if not is_smtp and not account.encrypted_refresh_token:
             results["skipped_no_account"] += 1
             continue
 
