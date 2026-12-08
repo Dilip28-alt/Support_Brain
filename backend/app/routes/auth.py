@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.database import get_db
 from app.models.models import Business, User
@@ -24,8 +24,9 @@ def _slugify(name: str) -> str:
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
 async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
-    # Check email not already registered
-    existing = await db.execute(select(User).where(User.email == data.email))
+    normalized_email = str(data.email).strip().lower()
+    # Check email not already registered (case-insensitive)
+    existing = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -54,7 +55,7 @@ async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
     # Create owner user
     user = User(
         business_id=business.id,
-        email=data.email,
+        email=normalized_email,
         hashed_password=hash_password(data.password),
         full_name=data.full_name,
         is_owner=True,
@@ -77,7 +78,8 @@ async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
 
 @router.post("/login", response_model=TokenResponse)
 async def login(data: UserLogin, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).where(User.email == data.email))
+    normalized_email = str(data.email).strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     user = result.scalar_one_or_none()
     if not user or not verify_password(data.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -108,7 +110,8 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_db)):
 @router.post("/login/form", response_model=TokenResponse)
 async def login_form(form: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
     """OAuth2 password form endpoint (used by FastAPI docs)."""
-    result = await db.execute(select(User).where(User.email == form.username))
+    normalized_email = form.username.strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     user = result.scalar_one_or_none()
     if not user or not verify_password(form.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid credentials")

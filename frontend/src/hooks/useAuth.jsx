@@ -52,7 +52,10 @@ export function AuthProvider({ children }) {
   }, [logout])
 
   const login = async (email, password) => {
-    const { data } = await api.post('/auth/login', { email, password })
+    const { data } = await api.post('/auth/login', {
+      email: email.trim().toLowerCase(),
+      password,
+    })
     localStorage.setItem('sb_token', data.access_token)
     localStorage.setItem('sb_user', JSON.stringify(data))
     setToken(data.access_token)

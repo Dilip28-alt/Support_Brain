@@ -43,9 +43,18 @@ api.interceptors.response.use(
         }
       }
     } else if (err.response?.status === 401) {
-      localStorage.removeItem('sb_token')
-      localStorage.removeItem('sb_user')
-      window.location.href = '/login'
+      const reqUrl = config?.url || ''
+      const isAuthEndpoint = reqUrl.includes('/auth/login') || reqUrl.includes('/auth/register')
+      const isOnAuthPage =
+        window.location.pathname === '/login' || window.location.pathname === '/register'
+
+      if (!isAuthEndpoint) {
+        localStorage.removeItem('sb_token')
+        localStorage.removeItem('sb_user')
+        if (!isOnAuthPage) {
+          window.location.href = '/login'
+        }
+      }
     }
 
     return Promise.reject(err)
