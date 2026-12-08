@@ -163,6 +163,7 @@ async def public_chat(
             customer_name=chat_req.customer_name,
             customer_email=chat_req.customer_email,
             conversation_id=chat_req.conversation_id,
+            business=business,
         )
     except ValueError as e:
         import logging

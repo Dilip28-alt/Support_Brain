@@ -108,14 +108,21 @@ export default function DashboardPage() {
       // Refresh stats in background
       loadStats()
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to get answer from AI')
+      const isRateLimited = err.response?.status === 429
+      const rateLimitText =
+        err.response?.data?.detail ||
+        "You've asked too many questions in a short time. Please wait a minute before asking another question."
+      toast.error(isRateLimited ? rateLimitText : (err.response?.data?.detail || 'Failed to get answer from AI'))
       setMessages(prev => [
         ...prev,
         {
           id: 'error-' + Date.now(),
           role: 'assistant',
-          content: 'Error: Could not retrieve answer. Please make sure knowledge has been added to your Brain.',
+          content: isRateLimited
+            ? rateLimitText
+            : 'Error: Could not retrieve answer. Please make sure knowledge has been added to your Brain.',
           sources: [],
+          is_rate_limited: isRateLimited,
         }
       ])
     } finally {
@@ -239,6 +246,8 @@ export default function DashboardPage() {
                 className={`max-w-[75%] rounded-2xl px-4 py-3 shadow-sm ${
                   msg.role === 'user'
                     ? 'bg-brand-600 text-white rounded-br-sm'
+                    : msg.is_rate_limited
+                    ? 'bg-amber-50 text-amber-900 border border-amber-300 rounded-bl-sm'
                     : 'bg-white text-gray-900 border border-gray-200 rounded-bl-sm'
                 }`}
               >

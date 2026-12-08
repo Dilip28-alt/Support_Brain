@@ -79,12 +79,16 @@ def _lexical_similarity(query: str, target: str) -> float:
     return round(min(0.88, score), 4)
 
 
+_EMBEDDING_UNSET = object()
+
+
 async def search_knowledge(
     db: AsyncSession,
     business_id: UUID,
     query: str,
     top_k: int = None,
     threshold: float = None,
+    query_embedding=_EMBEDDING_UNSET,
 ) -> List[dict]:
     """
     Semantic search over knowledge_chunks for a specific business.
@@ -94,7 +98,8 @@ async def search_knowledge(
     top_k = top_k or settings.TOP_K_CHUNKS
     threshold = threshold or settings.SIMILARITY_THRESHOLD
 
-    query_embedding = get_embedding(query, task_type="RETRIEVAL_QUERY")
+    if query_embedding is _EMBEDDING_UNSET:
+        query_embedding = get_embedding(query, task_type="RETRIEVAL_QUERY")
 
     if query_embedding is not None:
         embedding_str = "[" + ",".join(str(x) for x in query_embedding) + "]"
@@ -122,19 +127,18 @@ async def search_knowledge(
         })
         rows = result.fetchall()
 
-        if rows:
-            return [
-                {
-                    "chunk_id": row.id,
-                    "source_id": row.source_id,
-                    "content": row.content,
-                    "source_title": row.source_title,
-                    "similarity": float(row.similarity),
-                }
-                for row in rows
-            ]
+        return [
+            {
+                "chunk_id": row.id,
+                "source_id": row.source_id,
+                "content": row.content,
+                "source_title": row.source_title,
+                "similarity": float(row.similarity),
+            }
+            for row in rows
+        ]
 
-    # Lexical fallback over this business's real knowledge_chunks (when embedding API failed or chunks have NULL embedding)
+    # Lexical fallback over this business's real knowledge_chunks (when embedding API failed)
     lex_sql = text("""
         SELECT
             kc.id,
@@ -148,9 +152,8 @@ async def search_knowledge(
     lex_res = await db.execute(lex_sql, {"business_id": str(business_id)})
     scored = []
     for row in lex_res.fetchall():
-        # If vector search succeeded and already returned 0 rows, only consider chunks missing embeddings
         sim = _lexical_similarity(query, f"{row.source_title or ''} {row.content or ''}")
-        if query_embedding is None and sim >= threshold:
+        if sim >= threshold:
             scored.append({
                 "chunk_id": row.id,
                 "source_id": row.source_id,
@@ -169,6 +172,7 @@ async def search_lessons(
     query: str,
     top_k: int = 3,
     threshold: float = 0.70,   # lessons confidence cutoff (calibrated for gemini-embedding-001)
+    query_embedding=_EMBEDDING_UNSET,
 ) -> List[dict]:
     """
     Semantic search over active lessons for a specific business.
@@ -176,7 +180,8 @@ async def search_lessons(
     Falls back cleanly to exact-phrase + lexical matching if Gemini embeddings are unavailable.
     """
     query_clean = query.strip()
-    query_embedding = get_embedding(query_clean, task_type="RETRIEVAL_QUERY")
+    if query_embedding is _EMBEDDING_UNSET:
+        query_embedding = get_embedding(query_clean, task_type="RETRIEVAL_QUERY")
 
     if query_embedding is not None:
         embedding_str = "[" + ",".join(str(x) for x in query_embedding) + "]"

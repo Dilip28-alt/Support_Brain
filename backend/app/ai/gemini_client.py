@@ -6,6 +6,7 @@ Models selected after verification of current availability:
 """
 import google.generativeai as genai
 import httpx
+import time
 from typing import List, Optional
 from app.config import get_settings
 import logging
@@ -15,6 +16,24 @@ settings = get_settings()
 
 # Configure Gemini client once
 genai.configure(api_key=settings.GEMINI_API_KEY)
+
+# Short circuit-breaker cooldown (seconds) when Gemini API is geo-blocked,
+# quota-exhausted, or invalid on this host so chat requests don't waste 5-6s
+# per message making doomed retries.
+_GEMINI_COOLDOWN_SECONDS = 180.0
+_gemini_unavailable_until: float = 0.0
+
+
+def _is_gemini_in_cooldown() -> bool:
+    return time.monotonic() < _gemini_unavailable_until
+
+
+def _trigger_gemini_cooldown(reason: str) -> None:
+    global _gemini_unavailable_until
+    _gemini_unavailable_until = time.monotonic() + _GEMINI_COOLDOWN_SECONDS
+    logger.warning(
+        f"Gemini API unavailable ({reason[:120]}); caching fallback for {int(_GEMINI_COOLDOWN_SECONDS)}s."
+    )
 
 # ──────────────────────────────────────────────
 # Embedding
@@ -35,6 +54,9 @@ def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> Optional[
     if not text:
         return [0.0] * EMBEDDING_DIM
 
+    if _is_gemini_in_cooldown():
+        return None
+
     model_name = settings.GEMINI_EMBEDDING_MODEL or EMBEDDING_MODEL
     if not model_name.startswith("models/"):
         model_name = f"models/{model_name}"
@@ -46,6 +68,7 @@ def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> Optional[
             content=text,
             task_type=task_type,
             output_dimensionality=EMBEDDING_DIM,
+            request_options={"timeout": 5.0},
         )
     except Exception as e:
         err_str = str(e)
@@ -55,7 +78,7 @@ def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> Optional[
             or "quota" in err_str.lower()
             or "api key" in err_str.lower()
         ):
-            logger.warning(f"Gemini embed_content unavailable ({err_str[:120]}); using lexical fallback.")
+            _trigger_gemini_cooldown(err_str)
             return None
         logger.warning(f"embed_content with output_dimensionality failed ({e}), retrying default: {model_name}")
         try:
@@ -63,9 +86,19 @@ def get_embedding(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> Optional[
                 model=model_name,
                 content=text,
                 task_type=task_type,
+                request_options={"timeout": 5.0},
             )
         except Exception as e2:
-            logger.warning(f"Gemini embed_content fallback failed ({str(e2)[:120]}); using lexical fallback.")
+            err2 = str(e2)
+            if (
+                "location is not supported" in err2.lower()
+                or "429" in err2
+                or "quota" in err2.lower()
+                or "api key" in err2.lower()
+            ):
+                _trigger_gemini_cooldown(err2)
+            else:
+                logger.warning(f"Gemini embed_content fallback failed ({err2[:120]}); using lexical fallback.")
             return None
 
     if not result or "embedding" not in result:
@@ -144,32 +177,43 @@ def call_ollama(prompt: str) -> str:
 
 def call_gemini(prompt: str) -> str:
     """Send prompt to Gemini API with fast timeout and quota-exhaustion protection."""
+    if _is_gemini_in_cooldown():
+        return ""
+
     candidates = []
     if settings.GEMINI_MODEL:
         candidates.append(settings.GEMINI_MODEL)
     candidates.extend(GENERATION_MODELS)
-    
-    seen = set()
-    unique_candidates = [c for c in candidates if not (c in seen or seen.add(c))]
 
-    for cand in unique_candidates:
-        model_name = cand if cand.startswith("models/") else f"models/{cand}"
+    seen = set()
+    unique_candidates = []
+    for c in candidates:
+        norm = c if c.startswith("models/") else f"models/{c}"
+        if norm not in seen:
+            seen.add(norm)
+            unique_candidates.append(norm)
+
+    for model_name in unique_candidates:
         try:
             m = genai.GenerativeModel(model_name)
-            response = m.generate_content(prompt, request_options={"timeout": 8.0})
+            response = m.generate_content(prompt, request_options={"timeout": 5.0})
             if response and response.text:
                 return response.text.strip()
         except Exception as e:
             err_str = str(e)
             logger.warning(f"Gemini model {model_name} failed: {err_str[:120]}")
-            # If project quota exceeded (429) or geo-restricted, break immediately — do not loop and freeze
+            # If project quota exceeded (429) or geo-restricted, cache cooldown & break immediately
             if (
                 "429" in err_str
                 or "Quota exceeded" in err_str
                 or "ResourceExhausted" in type(e).__name__
                 or "location is not supported" in err_str.lower()
+                or "api key" in err_str.lower()
             ):
-                logger.warning("Gemini API unavailable/restricted on this host. Using grounded knowledge fallback.")
+                _trigger_gemini_cooldown(err_str)
+                return ""
+            # If upstream timed out (504 / Deadline), don't loop across 4 more models for 30+ seconds
+            if "504" in err_str or "deadline" in err_str.lower() or "timed out" in err_str.lower():
                 return ""
             continue
 

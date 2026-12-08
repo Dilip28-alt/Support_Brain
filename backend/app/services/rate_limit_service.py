@@ -127,26 +127,22 @@ async def check_and_record_chat_rate_limit(
     cleanup_cutoff = now - timedelta(seconds=window_seconds * 2)
 
     try:
-        # Count requests inside the rolling window
-        count_res = await db.execute(
-            select(func.count(ChatRateLimit.id)).where(
+        # Single roundtrip: fetch count AND oldest timestamp inside the rolling window
+        agg_res = await db.execute(
+            select(
+                func.count(ChatRateLimit.id),
+                func.min(ChatRateLimit.created_at),
+            ).where(
                 ChatRateLimit.business_id == business_id,
                 ChatRateLimit.visitor_key == visitor_key,
                 ChatRateLimit.created_at > cutoff,
             )
         )
-        current_count = count_res.scalar() or 0
+        row = agg_res.one()
+        current_count = row[0] or 0
+        oldest_ts = row[1]
 
         if current_count >= max_requests:
-            # Find oldest active request in window to compute accurate Retry-After
-            oldest_res = await db.execute(
-                select(func.min(ChatRateLimit.created_at)).where(
-                    ChatRateLimit.business_id == business_id,
-                    ChatRateLimit.visitor_key == visitor_key,
-                    ChatRateLimit.created_at > cutoff,
-                )
-            )
-            oldest_ts = oldest_res.scalar()
             if oldest_ts:
                 elapsed = (now - oldest_ts).total_seconds()
                 retry_after = max(1, int(window_seconds - elapsed) + 1)
@@ -162,15 +158,6 @@ async def check_and_record_chat_rate_limit(
             created_at=now,
         )
         db.add(entry)
-
-        # Opportunistically clean up stale entries for this visitor older than 2x window
-        await db.execute(
-            delete(ChatRateLimit).where(
-                ChatRateLimit.business_id == business_id,
-                ChatRateLimit.visitor_key == visitor_key,
-                ChatRateLimit.created_at <= cleanup_cutoff,
-            )
-        )
         await db.commit()
         return True, 0
     except Exception as e:

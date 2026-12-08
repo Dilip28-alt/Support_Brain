@@ -9,6 +9,7 @@ Order of operations:
 """
 from typing import Optional, List
 from uuid import UUID
+import uuid
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -41,39 +42,40 @@ async def handle_chat(
     customer_name: Optional[str] = None,
     customer_email: Optional[str] = None,
     conversation_id: Optional[UUID] = None,
+    business: Optional[Business] = None,
 ) -> ChatResponse:
     """Main RAG pipeline for public customer chat."""
 
-    # 1. Resolve and validate business using public token or slug
-    business = None
-    if business_token and business_token.strip():
-        token_clean = business_token.strip()
-        result = await db.execute(
-            select(Business).where(
-                Business.widget_token == token_clean,
-                Business.is_active == True
+    # 1. Resolve and validate business using public token or slug (skip if already resolved)
+    if business is None:
+        if business_token and business_token.strip():
+            token_clean = business_token.strip()
+            result = await db.execute(
+                select(Business).where(
+                    Business.widget_token == token_clean,
+                    Business.is_active == True
+                )
             )
-        )
-        business = result.scalar_one_or_none()
+            business = result.scalar_one_or_none()
 
-    if not business and business_slug and business_slug.strip():
-        clean_slug = business_slug.strip()
-        result = await db.execute(
-            select(Business).where(
-                Business.slug.ilike(clean_slug),
-                Business.is_active == True
+        if not business and business_slug and business_slug.strip():
+            clean_slug = business_slug.strip()
+            result = await db.execute(
+                select(Business).where(
+                    Business.slug.ilike(clean_slug),
+                    Business.is_active == True
+                )
             )
-        )
-        business = result.scalar_one_or_none()
-        if not business:
-            alt = await db.execute(select(Business).where(Business.slug.ilike(clean_slug)))
-            business = alt.scalar_one_or_none()
+            business = result.scalar_one_or_none()
+            if not business:
+                alt = await db.execute(select(Business).where(Business.slug.ilike(clean_slug)))
+                business = alt.scalar_one_or_none()
 
     if not business:
         identifier = business_token or business_slug or "unspecified"
         raise ValueError(f"Business identifier '{identifier}' is invalid or unauthorized")
 
-    # 2. Get or create conversation
+    # 2. Get or create conversation (pre-assign UUID to avoid extra flush roundtrip)
     if conversation_id:
         conv_result = await db.execute(
             select(Conversation).where(
@@ -87,25 +89,28 @@ async def handle_chat(
 
     if not conversation:
         conversation = Conversation(
+            id=uuid.uuid4(),
             business_id=business.id,
             customer_name=customer_name,
             customer_email=customer_email,
         )
         db.add(conversation)
-        await db.flush()
 
-    # 3. Save user message
+    # 3. Queue user message (persisted in final single commit)
     user_msg = Message(
+        id=uuid.uuid4(),
         conversation_id=conversation.id,
         business_id=business.id,
         role=MessageRole.user,
         content=question,
     )
     db.add(user_msg)
-    await db.flush()
 
-    # 4. Search lessons first
-    lessons = await search_lessons(db, business.id, question)
+    # 4. Compute query embedding ONCE and share across lessons & knowledge searches
+    query_embedding = get_embedding(question.strip(), task_type="RETRIEVAL_QUERY")
+
+    # Search lessons first
+    lessons = await search_lessons(db, business.id, question, query_embedding=query_embedding)
     lesson_used_id = None
     lesson_answer = None
     lesson_similarity = None
@@ -133,8 +138,8 @@ async def handle_chat(
         )
         db.add(usage)
 
-    # 5. Search knowledge chunks
-    knowledge_results = await search_knowledge(db, business.id, question)
+    # 5. Search knowledge chunks (reusing precomputed query_embedding)
+    knowledge_results = await search_knowledge(db, business.id, question, query_embedding=query_embedding)
     knowledge_chunks = [r["content"] for r in knowledge_results]
     top_similarity = knowledge_results[0]["similarity"] if knowledge_results else 0.0
 
@@ -175,7 +180,9 @@ async def handle_chat(
         {"chunk_id": str(r["chunk_id"]), "similarity": r["similarity"]}
         for r in knowledge_results
     ])
+    assistant_msg_id = uuid.uuid4()
     assistant_msg = Message(
+        id=assistant_msg_id,
         conversation_id=conversation.id,
         business_id=business.id,
         role=MessageRole.assistant,
@@ -185,11 +192,11 @@ async def handle_chat(
         confidence_score=confidence,
     )
     db.add(assistant_msg)
-    await db.flush()
 
     # 9. Create pending question if needed
     if is_pending:
         pending = PendingQuestion(
+            id=uuid.uuid4(),
             business_id=business.id,
             source=PendingQuestionSource.chat,
             conversation_id=conversation.id,
@@ -201,8 +208,8 @@ async def handle_chat(
         )
         db.add(pending)
 
+    conv_id = conversation.id
     await db.commit()
-    await db.refresh(assistant_msg)
 
     source_chunk_list = [] if is_pending else [
         SourceChunk(
@@ -215,8 +222,8 @@ async def handle_chat(
     ]
 
     return ChatResponse(
-        conversation_id=conversation.id,
-        message_id=assistant_msg.id,
+        conversation_id=conv_id,
+        message_id=assistant_msg_id,
         answer=answer,
         source_chunks=source_chunk_list,
         lesson_used=lesson_used_id,

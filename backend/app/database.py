@@ -7,6 +7,8 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy import text
 from app.config import get_settings
 import logging
+import os
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -18,13 +20,29 @@ if _db_url.startswith("postgresql://") or _db_url.startswith("postgres://"):
     _db_url = _db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
     _db_url = _db_url.replace("postgres://", "postgresql+asyncpg://", 1)
 
-engine = create_async_engine(
-    _db_url,
-    echo=False,          # set True for SQL debug logs
-    pool_pre_ping=True,
-    poolclass=NullPool,  # Supabase pooler compatibility across async loops
-    connect_args={"statement_cache_size": 0},  # Supabase pooler (pgbouncer) compatibility
-)
+# Use NullPool only under pytest (where tests may create fresh event loops).
+# In Uvicorn/production (single event loop), keep a warm async connection pool
+# with statement_cache_size=0 (PgBouncer-safe) to avoid 2-3s TLS handshakes per query.
+_is_testing = bool(os.getenv("PYTEST_CURRENT_TEST")) or ("pytest" in sys.modules)
+
+if _is_testing:
+    engine = create_async_engine(
+        _db_url,
+        echo=False,
+        pool_pre_ping=True,
+        poolclass=NullPool,
+        connect_args={"statement_cache_size": 0},
+    )
+else:
+    engine = create_async_engine(
+        _db_url,
+        echo=False,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=10,
+        pool_recycle=300,
+        connect_args={"statement_cache_size": 0},
+    )
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
