@@ -1,6 +1,27 @@
 import axios from 'axios'
 
-const baseURL = import.meta.env.VITE_API_URL || '/api'
+const PRODUCTION_FALLBACK_API_URL = 'https://support-brain-api.onrender.com/api'
+
+export function resolveApiBaseUrl() {
+  const configured = (import.meta.env.VITE_API_URL || '').trim()
+  const isPlaceholder =
+    !configured ||
+    configured.includes('your-backend-service') ||
+    configured.includes('YOUR_BACKEND')
+
+  if (!isPlaceholder) {
+    return configured.replace(/\/+$/, '')
+  }
+
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+    return PRODUCTION_FALLBACK_API_URL
+  }
+
+  return '/api'
+}
+
+export const API_BASE_URL = resolveApiBaseUrl()
+const baseURL = API_BASE_URL
 
 const api = axios.create({
   baseURL,

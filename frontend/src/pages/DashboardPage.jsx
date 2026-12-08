@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useAuth } from '../hooks/useAuth.jsx'
-import api from '../services/api.js'
+import api, { API_BASE_URL } from '../services/api.js'
 import axios from 'axios'
 import toast from 'react-hot-toast'
 import {
@@ -85,7 +85,7 @@ export default function DashboardPage() {
     setChatLoading(true)
 
     try {
-      const { data } = await axios.post('/api/chat', {
+      const { data } = await axios.post(`${API_BASE_URL}/chat`, {
         business_slug: user.business_slug,
         question,
         customer_name: user?.full_name || 'Owner (Test)',

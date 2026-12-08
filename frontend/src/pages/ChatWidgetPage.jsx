@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
+import { API_BASE_URL } from '../services/api.js'
 import ConfidenceBadge from '../components/ConfidenceBadge.jsx'
 import {
   Send,
@@ -23,7 +24,7 @@ import {
 } from 'lucide-react'
 
 const publicApi = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || '/api',
+  baseURL: API_BASE_URL,
   timeout: 45000,
 })
 
