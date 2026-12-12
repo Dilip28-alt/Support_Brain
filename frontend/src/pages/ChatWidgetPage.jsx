@@ -323,7 +323,7 @@ export default function ChatWidgetPage() {
       const isTimeout = err.code === 'ECONNABORTED' || err.message?.includes('timeout')
       const rateLimitText =
         err.response?.data?.detail ||
-        "You've asked too many questions in a short time. Please wait a minute before asking another question."
+        "You've reached the question limit. Please wait a moment before asking again."
       setMessages((m) => [
         ...m,
         {

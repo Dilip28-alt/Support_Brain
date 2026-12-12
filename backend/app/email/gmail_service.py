@@ -340,7 +340,7 @@ async def send_email_reply(
 
     # 2. Check if already replied to in database
     if email_msg.status == EmailMessageStatus.sent:
-        raise ValueError("This email has already been replied to. Duplicate sending is not allowed.")
+        raise ValueError("This reply has already been sent. This email has already been replied to — duplicate sending is not allowed.")
 
     # 3. Check if an outgoing reply record already exists for this incoming message
     existing_reply = await db.execute(
@@ -353,7 +353,7 @@ async def send_email_reply(
     if existing_reply.scalar_one_or_none():
         email_msg.status = EmailMessageStatus.sent
         await db.commit()
-        raise ValueError("This email has already been replied to. Duplicate sending is not allowed.")
+        raise ValueError("This reply has already been sent. This email has already been replied to — duplicate sending is not allowed.")
 
     body_to_send = reply_body or email_msg.draft_reply
     if not body_to_send or not body_to_send.strip():
@@ -398,7 +398,7 @@ async def send_email_reply(
                     email_msg.status = EmailMessageStatus.sent
                     email_msg.sent_at = datetime.now(timezone.utc)
                     await db.commit()
-                    raise ValueError("This email has already been replied to. Duplicate sending is not allowed.")
+                    raise ValueError("This reply has already been sent. This email has already been replied to — duplicate sending is not allowed.")
         except ValueError:
             raise
         except Exception as te:
@@ -409,7 +409,8 @@ async def send_email_reply(
     )
     biz = biz_result.scalar_one()
 
-    from app.email.email_processing import dispatch_email_reply
+    from app.email.email_processing import dispatch_email_reply, DUPLICATE_REPLY_ERROR
+    from sqlalchemy.exc import IntegrityError
     await dispatch_email_reply(
         db=db,
         account=account,
@@ -418,6 +419,10 @@ async def send_email_reply(
         business_name=biz.name,
     )
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ValueError(DUPLICATE_REPLY_ERROR)
     await db.refresh(email_msg)
     return email_msg

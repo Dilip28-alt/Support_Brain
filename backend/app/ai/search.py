@@ -109,6 +109,9 @@ async def search_knowledge(
                 kc.source_id,
                 kc.content,
                 ks.title AS source_title,
+                ks.source_type AS source_type,
+                ks.file_name AS file_name,
+                ks.source_url AS source_url,
                 1 - (kc.embedding <=> :embedding ::vector) AS similarity
             FROM knowledge_chunks kc
             JOIN knowledge_sources ks ON kc.source_id = ks.id
@@ -133,6 +136,9 @@ async def search_knowledge(
                 "source_id": row.source_id,
                 "content": row.content,
                 "source_title": row.source_title,
+                "source_type": str(row.source_type) if row.source_type is not None else None,
+                "file_name": row.file_name,
+                "source_url": row.source_url,
                 "similarity": float(row.similarity),
             }
             for row in rows
@@ -144,7 +150,10 @@ async def search_knowledge(
             kc.id,
             kc.source_id,
             kc.content,
-            ks.title AS source_title
+            ks.title AS source_title,
+            ks.source_type AS source_type,
+            ks.file_name AS file_name,
+            ks.source_url AS source_url
         FROM knowledge_chunks kc
         JOIN knowledge_sources ks ON kc.source_id = ks.id
         WHERE kc.business_id = :business_id
@@ -159,6 +168,9 @@ async def search_knowledge(
                 "source_id": row.source_id,
                 "content": row.content,
                 "source_title": row.source_title,
+                "source_type": str(row.source_type) if row.source_type is not None else None,
+                "file_name": row.file_name,
+                "source_url": row.source_url,
                 "similarity": sim,
             })
 

@@ -140,8 +140,8 @@ async def get_knowledge_gaps(
     valid_rows: List[PendingQuestion] = []
 
     for pq in rows:
-        # Exclude emails routed purely due to sensitive-word safety rules (not knowledge gaps)
-        if pq.routing_reason == "sensitive_word":
+        # Exclude emails routed due to sensitive-word safety rules or AI outages (not knowledge gaps)
+        if pq.routing_reason in ("sensitive_word", "ai_timeout", "ai_failure"):
             continue
 
         norm_q = normalize_question_text(pq.customer_question)

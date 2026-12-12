@@ -5,7 +5,8 @@ import toast from 'react-hot-toast'
 import {
   Mail, ExternalLink, Loader2, Send, CheckCircle, Edit2,
   Settings2, Plus, Sparkles, RefreshCw, Trash2, ArrowDownLeft,
-  ArrowUpRight, AlertCircle, ShieldCheck, Zap, ShieldAlert
+  ArrowUpRight, AlertCircle, ShieldCheck, Zap, ShieldAlert,
+  BookOpen, FileText, Globe, AlertTriangle
 } from 'lucide-react'
 import ConfidenceBadge from '../components/ConfidenceBadge.jsx'
 
@@ -151,14 +152,19 @@ export default function EmailPage() {
 
   const sendReply = async (email) => {
     if (email.status === 'sent') {
-      toast.error('This email has already been replied to. Duplicate sending is not allowed.')
+      toast.error('This reply has already been sent.')
+      return
+    }
+    const bodyToSend = editDraft[email.id] !== undefined ? editDraft[email.id] : email.draft_reply
+    if (!bodyToSend || !bodyToSend.trim()) {
+      toast.error('Please enter a reply message before sending.')
       return
     }
     setSending(email.id)
     try {
       await api.post('/email/messages/send', {
         email_message_id: email.id,
-        reply_body: editDraft[email.id] !== undefined ? editDraft[email.id] : email.draft_reply,
+        reply_body: bodyToSend,
       })
       toast.success('Reply sent in thread!')
       loadData()
@@ -221,6 +227,7 @@ export default function EmailPage() {
   }
 
   const filteredEmails = emails.filter((em) => {
+    if (filter === 'needs_owner') return em.status === 'needs_owner'
     if (filter === 'draft') return em.status === 'draft' || em.status === 'pending'
     if (filter === 'sent') return em.status === 'sent'
     if (filter === 'failed') return em.status === 'failed'
@@ -403,6 +410,12 @@ export default function EmailPage() {
           {[
             { id: 'all', label: `All Emails (${emails.length})` },
             {
+              id: 'needs_owner',
+              label: `Needs Owner (${
+                emails.filter((e) => e.status === 'needs_owner').length
+              })`,
+            },
+            {
               id: 'draft',
               label: `Needs Review / Drafts (${
                 emails.filter((e) => e.status === 'draft' || e.status === 'pending')
@@ -483,7 +496,9 @@ export default function EmailPage() {
               <div
                 key={email.id}
                 className={`card border-l-4 ${
-                  email.status === 'failed'
+                  email.status === 'needs_owner'
+                    ? 'border-l-amber-500 bg-amber-50/20'
+                    : email.status === 'failed'
                     ? 'border-l-rose-500 bg-rose-50/20'
                     : isOutgoing
                     ? 'border-l-green-500 bg-green-50/20'
@@ -550,6 +565,8 @@ export default function EmailPage() {
                       className={
                         email.status === 'sent'
                           ? 'badge-green'
+                          : email.status === 'needs_owner'
+                          ? 'bg-amber-100 text-amber-800 text-xs px-2.5 py-0.5 rounded-full font-semibold border border-amber-300'
                           : email.status === 'draft'
                           ? 'badge-blue'
                           : email.status === 'failed'
@@ -557,10 +574,26 @@ export default function EmailPage() {
                           : 'badge-yellow'
                       }
                     >
-                      {email.status.toUpperCase()}
+                      {email.status === 'needs_owner' ? 'NEEDS OWNER' : email.status.toUpperCase()}
                     </span>
                   </div>
                 </div>
+
+                {/* Needs Owner Banner (AI Failure or Timeout > 20s) */}
+                {!isOutgoing && email.status === 'needs_owner' && (
+                  <div className="mb-3 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2.5">
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-amber-900">
+                        Needs Owner — Manual Response Required
+                      </p>
+                      <p className="mt-0.5 text-amber-800">
+                        {email.ai_error_reason ||
+                          'AI processing failed or exceeded the 20-second limit. No automatic reply was sent — please review and reply manually below.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Sensitive Word Safety Block Warning */}
                 {!isOutgoing && Array.isArray(email.sensitive_words_triggered) && email.sensitive_words_triggered.length > 0 && (
@@ -615,6 +648,46 @@ export default function EmailPage() {
                       placeholder="Review or edit draft answer here…"
                     />
 
+                    {/* Knowledge Sources Used in Draft */}
+                    <div className="mt-3 p-3 rounded-lg bg-white border border-brand-100">
+                      <p className="text-xs font-semibold text-gray-700 flex items-center gap-1.5 mb-1.5">
+                        <BookOpen size={13} className="text-brand-600" />
+                        Sources used:
+                      </p>
+                      {Array.isArray(email.draft_sources) && email.draft_sources.length > 0 ? (
+                        <ul className="flex flex-wrap gap-1.5">
+                          {email.draft_sources.map((src, idx) => (
+                            <li
+                              key={`${src.source_id || src.title}-${idx}`}
+                              className="inline-flex items-center gap-1.5 text-xs bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1 rounded-md font-medium"
+                            >
+                              {src.source_type === 'pdf' ? (
+                                <FileText size={12} className="text-rose-500 shrink-0" />
+                              ) : src.source_type === 'url' ? (
+                                <Globe size={12} className="text-blue-500 shrink-0" />
+                              ) : (
+                                <BookOpen size={12} className="text-indigo-500 shrink-0" />
+                              )}
+                              <span>{src.title}</span>
+                              {src.source_url && (
+                                <a
+                                  href={src.source_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:text-blue-800"
+                                  title={src.source_url}
+                                >
+                                  <ExternalLink size={11} />
+                                </a>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-gray-500 italic">No knowledge sources found.</p>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
                       <p className="text-xs text-gray-500">
                         Will be sent in thread with subject:{' '}
@@ -648,11 +721,72 @@ export default function EmailPage() {
                   </div>
                 )}
 
+                {/* Manual Owner Reply Composer for Needs Owner emails */}
+                {!isOutgoing && email.status === 'needs_owner' && (
+                  <div className="mt-3 p-4 bg-amber-50/50 rounded-xl border border-amber-200">
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-xs font-semibold text-amber-900 flex items-center gap-1.5">
+                        <Edit2 size={14} className="text-amber-600" /> Write Manual Owner Reply
+                      </label>
+                      <span className="text-xs text-amber-700 font-medium">Needs Owner Queue</span>
+                    </div>
+                    <textarea
+                      className="input h-32 resize-none text-sm bg-white"
+                      value={editDraft[email.id] ?? ''}
+                      onChange={(e) =>
+                        setEditDraft((d) => ({ ...d, [email.id]: e.target.value }))
+                      }
+                      placeholder="Write your manual reply to the customer…"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                      <p className="text-xs text-gray-500">
+                        Will be sent in thread with subject:{' '}
+                        <strong>
+                          {email.subject?.toLowerCase().startsWith('re:')
+                            ? email.subject
+                            : `Re: ${email.subject}`}
+                        </strong>
+                      </p>
+                      <button
+                        onClick={() => sendReply(email)}
+                        className="btn-primary flex items-center gap-2 text-xs px-4 py-1.5"
+                        disabled={sending === email.id}
+                      >
+                        {sending === email.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Send size={13} />
+                        )}
+                        Send Manual Reply
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Sent confirmation */}
                 {email.status === 'sent' && !isOutgoing && (
-                  <div className="flex items-center gap-2 text-green-700 bg-green-50 px-3 py-2 rounded-lg text-xs font-medium">
-                    <CheckCircle size={15} /> Reply sent in thread · Duplicate send
-                    prevented
+                  <div className="space-y-2">
+                    {Array.isArray(email.draft_sources) && email.draft_sources.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <p className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                          <BookOpen size={12} className="text-brand-600" /> Sources used:
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {email.draft_sources.map((src, idx) => (
+                            <span
+                              key={`${src.source_id || src.title}-${idx}`}
+                              className="inline-flex items-center gap-1 text-[11px] bg-white text-slate-700 border border-slate-200 px-2 py-0.5 rounded font-medium"
+                            >
+                              {src.title}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 text-green-700 bg-green-50 px-3 py-2 rounded-lg text-xs font-medium">
+                      <CheckCircle size={15} /> Reply sent in thread · Duplicate send
+                      prevented
+                    </div>
                   </div>
                 )}
               </div>

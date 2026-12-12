@@ -189,6 +189,7 @@ export default function PendingPage() {
             const isResolved = q.status === 'resolved'
             const sensitiveWords = Array.isArray(q.flagged_sensitive_words) ? q.flagged_sensitive_words : []
             const isSensitiveFlagged = sensitiveWords.length > 0 || q.routing_reason === 'sensitive_word'
+            const isNeedsOwnerAiFallback = q.routing_reason === 'ai_timeout' || q.routing_reason === 'ai_failure'
 
             return (
               <div
@@ -201,6 +202,21 @@ export default function PendingPage() {
                     : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
+                {/* Needs Owner Banner for AI Timeout or Provider Failure */}
+                {isNeedsOwnerAiFallback && (
+                  <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2.5">
+                    <AlertCircle size={17} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-amber-900">
+                        Needs Owner — {q.routing_reason === 'ai_timeout' ? 'AI Processing Timed Out (20s Limit)' : 'AI Provider Error'}
+                      </p>
+                      <p className="mt-0.5 text-amber-800">
+                        No automatic reply was sent. Please review the customer&apos;s inquiry and send a manual response below.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Red Safety Warning Banner for Sensitive Words (Feature 15) */}
                 {isSensitiveFlagged && (
                   <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-start gap-2.5">

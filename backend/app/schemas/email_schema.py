@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 from uuid import UUID
 from datetime import datetime
+import json
 from app.models.models import EmailProcessingMode, EmailMessageStatus
 from app.services.safety_service import parse_sensitive_words
 
@@ -49,6 +50,14 @@ class ComposeEmailRequest(BaseModel):
     body: str = Field(..., description="Email body content")
 
 
+class DraftSourceItem(BaseModel):
+    source_id: Optional[str] = None
+    title: str
+    source_type: Optional[str] = None
+    file_name: Optional[str] = None
+    source_url: Optional[str] = None
+
+
 class EmailMessageResponse(BaseModel):
     id: UUID
     business_id: UUID
@@ -61,11 +70,14 @@ class EmailMessageResponse(BaseModel):
     recipient: Optional[str]
     body_text: Optional[str]
     draft_reply: Optional[str]
+    draft_sources: List[DraftSourceItem] = []
+    ai_error_reason: Optional[str] = None
     confidence_score: Optional[int] = None
     auto_sent: bool = False
     sensitive_words_triggered: List[str] = []
     status: EmailMessageStatus
     related_message_id: Optional[UUID] = None
+    pending_question_id: Optional[UUID] = None
     received_at: Optional[datetime]
     sent_at: Optional[datetime]
     created_at: datetime
@@ -74,6 +86,21 @@ class EmailMessageResponse(BaseModel):
     @classmethod
     def coerce_sensitive_words(cls, v):
         return parse_sensitive_words(v)
+
+    @field_validator("draft_sources", mode="before")
+    @classmethod
+    def coerce_draft_sources(cls, v):
+        if not v:
+            return []
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, list) else []
+            except Exception:
+                return []
+        if isinstance(v, list):
+            return v
+        return []
 
     class Config:
         from_attributes = True

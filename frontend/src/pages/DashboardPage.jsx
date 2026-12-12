@@ -111,7 +111,7 @@ export default function DashboardPage() {
       const isRateLimited = err.response?.status === 429
       const rateLimitText =
         err.response?.data?.detail ||
-        "You've asked too many questions in a short time. Please wait a minute before asking another question."
+        "You've reached the question limit. Please wait a moment before asking again."
       toast.error(isRateLimited ? rateLimitText : (err.response?.data?.detail || 'Failed to get answer from AI'))
       setMessages(prev => [
         ...prev,

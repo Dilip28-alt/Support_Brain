@@ -3,8 +3,10 @@ Unified email processing pipeline for Support Brain.
 Handles AI draft generation from Knowledge Brain + Lessons, Review vs. Auto mode,
 email threading, duplicate prevention, and full bidirectional audit logging.
 """
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from uuid import UUID
+import asyncio
+import time
 import uuid
 from datetime import datetime, timezone
 import json
@@ -12,6 +14,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.models.models import (
     EmailAccount, EmailMessage, EmailMessageDirection,
@@ -19,13 +22,92 @@ from app.models.models import (
     PendingQuestionSource, PendingQuestionStatus, Business, Lesson,
     EmailProcessingLog
 )
-from app.ai.gemini_client import generate_email_reply, compute_confidence_score_100
+from app.ai.gemini_client import generate_email_reply, compute_confidence_score_100, get_embedding
 from app.ai.search import search_knowledge, search_lessons
 from app.services.safety_service import detect_sensitive_words
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+# Maximum AI processing time for incoming emails before routing to Needs Owner queue
+EMAIL_AI_TIMEOUT_SECONDS: float = 20.0
+
+DUPLICATE_REPLY_ERROR = (
+    "This reply has already been sent. "
+    "This email has already been replied to — duplicate sending is not allowed."
+)
+
+
+def _build_draft_sources(
+    knowledge_results: List[dict],
+    lessons: List[dict],
+    used_lesson: bool,
+    draft: str,
+    fallback_reply: str,
+) -> List[Dict[str, Any]]:
+    """
+    Build deduplicated, grounded list of knowledge-base sources used for an AI email draft.
+    Returns [] if no sources were retrieved or if the draft fell back to the generic reply.
+    """
+    if not draft or draft.strip() == fallback_reply:
+        return []
+
+    sources: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    if used_lesson and lessons:
+        best_lesson = lessons[0]
+        lesson_id = str(best_lesson.get("lesson_id") or best_lesson.get("id") or "")
+        q_text = (best_lesson.get("question") or "").strip()
+        lesson_title = f"Verified Lesson: {q_text[:80]}" if q_text else "Verified Lesson"
+        key = ("lesson", lesson_id or lesson_title.lower())
+        seen_keys.add(key)
+        sources.append({
+            "source_id": lesson_id or None,
+            "title": lesson_title,
+            "source_type": "lesson",
+            "file_name": None,
+            "source_url": None,
+        })
+
+    for item in knowledge_results or []:
+        source_id = str(item["source_id"]) if item.get("source_id") is not None else None
+        raw_type = item.get("source_type")
+        if raw_type and "." in str(raw_type):
+            raw_type = str(raw_type).split(".")[-1].lower()
+        elif raw_type:
+            raw_type = str(raw_type).lower()
+        file_name = (item.get("file_name") or "").strip() or None
+        source_url = (item.get("source_url") or "").strip() or None
+        raw_title = (item.get("source_title") or "").strip()
+
+        # Prefer exact PDF filename when available; otherwise use source title or URL
+        if raw_type == "pdf" and file_name:
+            display_title = file_name
+        elif raw_title:
+            display_title = raw_title
+        elif file_name:
+            display_title = file_name
+        elif source_url:
+            display_title = source_url
+        else:
+            continue
+
+        dedup_key = (source_id or display_title.lower(), raw_type or "")
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        sources.append({
+            "source_id": source_id,
+            "title": display_title,
+            "source_type": raw_type,
+            "file_name": file_name,
+            "source_url": source_url,
+        })
+
+    return sources
 
 
 def format_reply_subject(original_subject: Optional[str]) -> str:
@@ -67,51 +149,23 @@ async def process_incoming_emails(
         )
         email_msg.sensitive_words_triggered = json.dumps(matched_sensitive) if matched_sensitive else None
 
-        # 1. Search lessons first (highest priority)
-        lessons = await search_lessons(db, business.id, body[:1000])
-        lesson_answer = None
-        lesson_similarity = None
-        if lessons:
-            lesson_answer = lessons[0]["corrected_answer"]
-            lesson_similarity = lessons[0].get("similarity", 0.95)
-
-        # 2. Search knowledge chunks
-        knowledge_results = await search_knowledge(db, business.id, body[:1000])
-        chunks = [r["content"] for r in knowledge_results]
-
-        # 3. Generate grounded draft reply & compute 0-100 confidence score (Feature 14)
-        fallback_reply = "Thank you for reaching out. Our team will review your inquiry and respond shortly."
-        if lesson_answer:
-            draft = f"Thank you for contacting {business.name}.\n\n{lesson_answer}\n\nBest regards,\n{business.name} Support Team"
-            confidence_pct = compute_confidence_score_100(
-                question=body,
-                answer=draft,
-                lesson_similarity=lesson_similarity,
-            )
-        elif chunks:
-            draft = generate_email_reply(
-                customer_email_body=body,
-                subject=email_msg.subject or "",
-                knowledge_chunks=chunks,
-                business_name=business.name,
-            )
-            confidence_pct = compute_confidence_score_100(
-                question=body,
-                answer=draft,
-                knowledge_results=knowledge_results,
-            )
-            if draft.strip() == fallback_reply:
-                confidence_pct = 0
-        else:
-            draft = fallback_reply
-            confidence_pct = 0
-
-        email_msg.draft_reply = draft
-        email_msg.confidence_score = confidence_pct
-
-        # Helper to route to Pending Questions without creating duplicates
-        async def _route_to_pending(reason: str, flagged_words: Optional[List[str]] = None):
+        # Helper to route to Pending / Needs Owner queue without creating duplicates
+        async def _route_to_pending(
+            reason: str,
+            flagged_words: Optional[List[str]] = None,
+            confidence_val: Optional[int] = None,
+        ):
             if email_msg.pending_question_id:
+                return
+            existing_pq_res = await db.execute(
+                select(PendingQuestion).where(
+                    PendingQuestion.business_id == business.id,
+                    PendingQuestion.email_message_id == email_msg.id,
+                )
+            )
+            existing_pq = existing_pq_res.scalars().first()
+            if existing_pq:
+                email_msg.pending_question_id = existing_pq.id
                 return
             pending = PendingQuestion(
                 business_id=business.id,
@@ -120,7 +174,7 @@ async def process_incoming_emails(
                 customer_question=body[:1000],
                 customer_name=email_msg.sender,
                 customer_email=email_msg.sender,
-                confidence_score=confidence_pct,
+                confidence_score=confidence_val,
                 flagged_sensitive_words=json.dumps(flagged_words) if flagged_words else None,
                 routing_reason=reason,
             )
@@ -128,11 +182,143 @@ async def process_incoming_emails(
             await db.flush()
             email_msg.pending_question_id = pending.id
 
+        # 1-3. Run AI retrieval + draft generation with strict 20-second timeout & failure handling.
+        # Wrap only AI thread calls in asyncio.wait_for (never cancel live SQLAlchemy DB queries mid-flight)
+        # while enforcing the full EMAIL_AI_TIMEOUT_SECONDS wall-clock budget.
+        fallback_reply = "Thank you for reaching out. Our team will review your inquiry and respond shortly."
+
+        async def _run_ai_draft_pipeline():
+            deadline = time.monotonic() + EMAIL_AI_TIMEOUT_SECONDS
+
+            def _remaining() -> float:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise asyncio.TimeoutError("AI processing exceeded maximum time limit")
+                return rem
+
+            # Step A: Compute query embedding once with remaining timeout budget
+            query_embedding = await asyncio.wait_for(
+                asyncio.to_thread(get_embedding, body[:1000], "RETRIEVAL_QUERY"),
+                timeout=_remaining(),
+            )
+
+            # Step B: Retrieve business-isolated lessons & knowledge chunks (never cancelled mid-SQL)
+            lessons_res = await search_lessons(db, business.id, body[:1000], query_embedding=query_embedding)
+            _remaining()
+            kb_res = await search_knowledge(db, business.id, body[:1000], query_embedding=query_embedding)
+            _remaining()
+
+            lesson_ans = None
+            lesson_sim = None
+            if lessons_res:
+                lesson_ans = lessons_res[0]["corrected_answer"]
+                lesson_sim = lessons_res[0].get("similarity", 0.95)
+
+            kb_chunks = [r["content"] for r in kb_res]
+
+            used_lesson = False
+            if lesson_ans:
+                used_lesson = True
+                draft_text = f"Thank you for contacting {business.name}.\n\n{lesson_ans}\n\nBest regards,\n{business.name} Support Team"
+                conf_pct = compute_confidence_score_100(
+                    question=body,
+                    answer=draft_text,
+                    lesson_similarity=lesson_sim,
+                )
+            elif kb_chunks:
+                draft_text = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        generate_email_reply,
+                        customer_email_body=body,
+                        subject=email_msg.subject or "",
+                        knowledge_chunks=kb_chunks,
+                        business_name=business.name,
+                    ),
+                    timeout=_remaining(),
+                )
+                if not draft_text or not str(draft_text).strip():
+                    raise RuntimeError("AI provider returned an empty response")
+                conf_pct = compute_confidence_score_100(
+                    question=body,
+                    answer=draft_text,
+                    knowledge_results=kb_res,
+                )
+                if draft_text.strip() == fallback_reply:
+                    conf_pct = 0
+            else:
+                draft_text = fallback_reply
+                conf_pct = 0
+
+            sources_used = _build_draft_sources(
+                knowledge_results=kb_res,
+                lessons=lessons_res,
+                used_lesson=used_lesson,
+                draft=draft_text,
+                fallback_reply=fallback_reply,
+            )
+            return draft_text, conf_pct, sources_used
+
+        try:
+            draft, confidence_pct, draft_sources = await _run_ai_draft_pipeline()
+        except (asyncio.TimeoutError, TimeoutError):
+            logger.warning(
+                f"AI email processing timed out after {EMAIL_AI_TIMEOUT_SECONDS}s for email {email_msg.id}; "
+                f"routing to Needs Owner queue without auto-sending."
+            )
+            email_msg.status = EmailMessageStatus.needs_owner
+            email_msg.auto_sent = False
+            email_msg.draft_reply = None
+            email_msg.draft_sources = "[]"
+            email_msg.confidence_score = None
+            email_msg.ai_error_reason = (
+                f"AI processing exceeded the {int(EMAIL_AI_TIMEOUT_SECONDS)}-second limit. "
+                f"Please review and reply manually."
+            )
+            await _route_to_pending(reason="ai_timeout", flagged_words=matched_sensitive or None, confidence_val=None)
+            db.add(EmailProcessingLog(
+                business_id=business.id,
+                email_account_id=account.id,
+                gmail_message_id=email_msg.gmail_message_id,
+                action="ai_timeout",
+                status="needs_owner",
+                details=f"AI processing exceeded {EMAIL_AI_TIMEOUT_SECONDS}s timeout; routed to Needs owner queue",
+            ))
+            continue
+        except Exception as ai_err:
+            logger.error(
+                f"AI email processing failed for email {email_msg.id} ({type(ai_err).__name__}: {str(ai_err)[:200]}); "
+                f"routing to Needs Owner queue without auto-sending."
+            )
+            email_msg.status = EmailMessageStatus.needs_owner
+            email_msg.auto_sent = False
+            email_msg.draft_reply = None
+            email_msg.draft_sources = "[]"
+            email_msg.confidence_score = None
+            email_msg.ai_error_reason = (
+                "AI processing encountered a provider error while drafting a reply. "
+                "Please review and reply manually."
+            )
+            await _route_to_pending(reason="ai_failure", flagged_words=matched_sensitive or None, confidence_val=None)
+            db.add(EmailProcessingLog(
+                business_id=business.id,
+                email_account_id=account.id,
+                gmail_message_id=email_msg.gmail_message_id,
+                action="ai_failure",
+                status="needs_owner",
+                details=f"AI provider error ({type(ai_err).__name__}); routed to Needs owner queue",
+            ))
+            continue
+
+        email_msg.draft_reply = draft
+        email_msg.draft_sources = json.dumps(draft_sources)
+        email_msg.confidence_score = confidence_pct
+        email_msg.ai_error_reason = None
+
         # 4. Enforce Safety Rule Priority (Sensitive Words ALWAYS override confidence threshold & Auto Mode)
         if matched_sensitive:
             email_msg.status = EmailMessageStatus.draft
             email_msg.auto_sent = False
-            await _route_to_pending(reason="sensitive_word", flagged_words=matched_sensitive)
+            await _route_to_pending(reason="sensitive_word", flagged_words=matched_sensitive, confidence_val=confidence_pct)
             db.add(EmailProcessingLog(
                 business_id=business.id,
                 email_account_id=account.id,
@@ -181,7 +367,7 @@ async def process_incoming_emails(
                     logger.error(f"Auto-send failed ({e}), saving as draft and queuing to pending")
                     email_msg.status = EmailMessageStatus.draft
                     email_msg.auto_sent = False
-                    await _route_to_pending(reason="auto_send_failed")
+                    await _route_to_pending(reason="auto_send_failed", confidence_val=confidence_pct)
                     db.add(EmailProcessingLog(
                         business_id=business.id,
                         email_account_id=account.id,
@@ -194,7 +380,7 @@ async def process_incoming_emails(
                 # Auto mode but confidence below threshold: queue into Pending Questions
                 email_msg.status = EmailMessageStatus.draft
                 email_msg.auto_sent = False
-                await _route_to_pending(reason="low_confidence")
+                await _route_to_pending(reason="low_confidence", confidence_val=confidence_pct)
                 db.add(EmailProcessingLog(
                     business_id=business.id,
                     email_account_id=account.id,
@@ -228,7 +414,7 @@ async def dispatch_email_reply(
     """
     # Guard 1: Never send the same reply twice
     if email_msg.status == EmailMessageStatus.sent:
-        raise ValueError("This email has already been replied to. Duplicate sending is not allowed.")
+        raise ValueError(DUPLICATE_REPLY_ERROR)
 
     # Guard 2: Defense-in-depth safety rule — NO auto-send pathway may bypass sensitive words
     if is_auto:

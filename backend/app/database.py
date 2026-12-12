@@ -117,8 +117,14 @@ async def init_db():
             ALTER TABLE email_messages
             ADD COLUMN IF NOT EXISTS confidence_score INTEGER,
             ADD COLUMN IF NOT EXISTS auto_sent BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS sensitive_words_triggered TEXT;
+            ADD COLUMN IF NOT EXISTS sensitive_words_triggered TEXT,
+            ADD COLUMN IF NOT EXISTS draft_sources TEXT,
+            ADD COLUMN IF NOT EXISTS ai_error_reason TEXT;
         """))
+        try:
+            await conn.execute(text("ALTER TYPE emailmessagestatus ADD VALUE IF NOT EXISTS 'needs_owner';"))
+        except Exception:
+            pass
         await conn.execute(text("""
             ALTER TABLE pending_questions
             ADD COLUMN IF NOT EXISTS confidence_score INTEGER,

@@ -55,6 +55,7 @@ class EmailMessageStatus(str, enum.Enum):
     sent = "sent"
     failed = "failed"
     skipped = "skipped"
+    needs_owner = "needs_owner"
 
 class FeedbackType(str, enum.Enum):
     good = "good"
@@ -250,6 +251,8 @@ class EmailMessage(Base):
     body_text = Column(Text, nullable=True)
     body_html = Column(Text, nullable=True)
     draft_reply = Column(Text, nullable=True)
+    draft_sources = Column(Text, nullable=True)                      # JSON list of knowledge sources used for draft
+    ai_error_reason = Column(Text, nullable=True)                    # Diagnostic note when routed to needs_owner
     confidence_score = Column(Integer, nullable=True)                # 0–100 AI confidence score for draft
     auto_sent = Column(Boolean, default=False, nullable=False)       # True if sent automatically by Auto Mode
     sensitive_words_triggered = Column(Text, nullable=True)          # JSON list of triggered sensitive words

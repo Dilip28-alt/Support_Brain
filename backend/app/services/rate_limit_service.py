@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 MAX_QUESTIONS_PER_WINDOW = 10
 WINDOW_SECONDS = 60
 FRIENDLY_RATE_LIMIT_MESSAGE = (
-    "You've asked too many questions in a short time. "
-    "Please wait a minute before asking another question."
+    "You've reached the question limit. "
+    "Please wait a moment before asking again."
 )
 
 VISITOR_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{16,64}$")
