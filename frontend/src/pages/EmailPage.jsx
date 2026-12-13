@@ -42,6 +42,7 @@ export default function EmailPage() {
     sender_email: 'alex.customer@gmail.com',
     subject: 'Question regarding free laptop bags',
     body: 'Hello, do you provide free laptop bags with laptop purchases? Thanks!',
+    simulate_ai_outcome: '',
   })
   const [simulating, setSimulating] = useState(false)
 
@@ -198,8 +199,20 @@ export default function EmailPage() {
     e.preventDefault()
     setSimulating(true)
     try {
-      await api.post('/email/simulate-incoming', simForm)
-      toast.success('Customer email received & processed by Brain!')
+      const payload = {
+        sender_name: simForm.sender_name,
+        sender_email: simForm.sender_email,
+        subject: simForm.subject,
+        body: simForm.body,
+        ...(simForm.simulate_ai_outcome ? { simulate_ai_outcome: simForm.simulate_ai_outcome } : {}),
+      }
+      const { data } = await api.post('/email/simulate-incoming', payload)
+      if (data?.status === 'needs_owner') {
+        toast.success('Email marked as "Needs owner" and added to your list.')
+        setFilter('needs_owner')
+      } else {
+        toast.success('Customer email received & processed by Brain!')
+      }
       setShowSimulateModal(false)
       loadData()
     } catch (err) {
@@ -574,22 +587,22 @@ export default function EmailPage() {
                           : 'badge-yellow'
                       }
                     >
-                      {email.status === 'needs_owner' ? 'NEEDS OWNER' : email.status.toUpperCase()}
+                      {email.status === 'needs_owner' ? 'Needs owner' : email.status.toUpperCase()}
                     </span>
                   </div>
                 </div>
 
-                {/* Needs Owner Banner (AI Failure or Timeout > 20s) */}
+                {/* Needs Owner Status Notice (No error shown — routed cleanly for manual reply) */}
                 {!isOutgoing && email.status === 'needs_owner' && (
-                  <div className="mb-3 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2.5">
+                  <div className="mb-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
                     <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
                     <div>
                       <p className="font-bold text-amber-900">
-                        Needs Owner — Manual Response Required
+                        Needs owner — Waiting for manual reply
                       </p>
                       <p className="mt-0.5 text-amber-800">
                         {email.ai_error_reason ||
-                          'AI processing failed or exceeded the 20-second limit. No automatic reply was sent — please review and reply manually below.'}
+                          'Marked as Needs owner — no automatic reply was sent. Please review and respond below.'}
                       </p>
                     </div>
                   </div>
@@ -1045,6 +1058,21 @@ export default function EmailPage() {
                     setSimForm((f) => ({ ...f, body: e.target.value }))
                   }
                 />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-gray-700">AI Processing Scenario (Optional)</label>
+                <select
+                  className="input text-sm"
+                  value={simForm.simulate_ai_outcome}
+                  onChange={(e) =>
+                    setSimForm((f) => ({ ...f, simulate_ai_outcome: e.target.value }))
+                  }
+                >
+                  <option value="">Normal AI Processing</option>
+                  <option value="failure">Simulate AI Failure → Mark "Needs owner"</option>
+                  <option value="timeout">Simulate &gt;20s Timeout → Mark "Needs owner"</option>
+                </select>
               </div>
 
               <div className="flex justify-end gap-2 pt-3">

@@ -42,6 +42,10 @@ class SimulateIncomingEmailRequest(BaseModel):
     sender_name: Optional[str] = "Customer"
     subject: str = Field(..., description="Email subject")
     body: str = Field(..., description="Email question or inquiry body")
+    simulate_ai_outcome: Optional[str] = Field(
+        None,
+        description="Optional live test scenario: 'failure' or 'timeout' (routes cleanly to Needs owner without error)",
+    )
 
 
 class ComposeEmailRequest(BaseModel):

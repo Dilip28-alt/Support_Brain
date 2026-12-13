@@ -626,3 +626,56 @@ async def test_requirement_4_ai_timeout_and_provider_failure_needs_owner_queue()
             select(PendingQuestion).where(PendingQuestion.email_message_id == to_id)
         )).scalar_one()
         assert pq.status == PendingQuestionStatus.resolved
+
+
+@pytest.mark.asyncio
+async def test_simulate_incoming_ai_failure_and_timeout_returns_needs_owner_without_error():
+    """
+    End-to-end API test via /api/email/simulate-incoming:
+    When AI fails or exceeds 20s, API returns HTTP 200 (no error), marks the email
+    'needs_owner', shows it in the owner's list, and never sends an automatic reply.
+    """
+    async with AsyncSessionLocal() as session:
+        _, user_a, _ = await _create_test_tenant(session, "SimNO", EmailProcessingMode.auto)
+        await session.commit()
+        user_a_id = user_a.id
+
+    headers = {"Authorization": f"Bearer {create_access_token({'sub': str(user_a_id)})}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_fail = await client.post(
+            "/api/email/simulate-incoming",
+            json={
+                "sender_name": "Sim User",
+                "sender_email": "sim.fail@example.com",
+                "subject": "AI failure live test",
+                "body": "Please check my order status.",
+                "simulate_ai_outcome": "failure",
+            },
+            headers=headers,
+        )
+        assert r_fail.status_code == 200, r_fail.text
+        assert r_fail.json()["status"] == "needs_owner"
+        assert r_fail.json()["auto_sent"] is False
+
+        r_to = await client.post(
+            "/api/email/simulate-incoming",
+            json={
+                "sender_name": "Sim User",
+                "sender_email": "sim.timeout@example.com",
+                "subject": "AI timeout live test",
+                "body": "Please check warranty terms.",
+                "simulate_ai_outcome": "timeout",
+            },
+            headers=headers,
+        )
+        assert r_to.status_code == 200, r_to.text
+        assert r_to.json()["status"] == "needs_owner"
+        assert r_to.json()["auto_sent"] is False
+
+        # Both appear in owner's Needs owner list and Pending list
+        owner_list = await client.get("/api/email/messages?status_filter=needs_owner", headers=headers)
+        assert owner_list.status_code == 200
+        ids = {m["id"] for m in owner_list.json()}
+        assert r_fail.json()["id"] in ids
+        assert r_to.json()["id"] in ids
+

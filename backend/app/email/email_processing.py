@@ -123,6 +123,7 @@ async def process_incoming_emails(
     emails: List[EmailMessage],
     business: Business,
     account: EmailAccount,
+    simulate_ai_outcome: Optional[str] = None,
 ) -> None:
     """
     RAG pipeline for incoming customer emails.
@@ -188,6 +189,11 @@ async def process_incoming_emails(
         fallback_reply = "Thank you for reaching out. Our team will review your inquiry and respond shortly."
 
         async def _run_ai_draft_pipeline():
+            if simulate_ai_outcome == "timeout":
+                await asyncio.wait_for(asyncio.sleep(1.0), timeout=0.05)
+            elif simulate_ai_outcome == "failure":
+                raise RuntimeError("Simulated AI provider unavailability")
+
             deadline = time.monotonic() + EMAIL_AI_TIMEOUT_SECONDS
 
             def _remaining() -> float:
@@ -271,8 +277,7 @@ async def process_incoming_emails(
             email_msg.draft_sources = "[]"
             email_msg.confidence_score = None
             email_msg.ai_error_reason = (
-                f"AI processing exceeded the {int(EMAIL_AI_TIMEOUT_SECONDS)}-second limit. "
-                f"Please review and reply manually."
+                f"AI took longer than {int(EMAIL_AI_TIMEOUT_SECONDS)} seconds — marked as Needs owner for your manual review."
             )
             await _route_to_pending(reason="ai_timeout", flagged_words=matched_sensitive or None, confidence_val=None)
             db.add(EmailProcessingLog(
@@ -295,8 +300,7 @@ async def process_incoming_emails(
             email_msg.draft_sources = "[]"
             email_msg.confidence_score = None
             email_msg.ai_error_reason = (
-                "AI processing encountered a provider error while drafting a reply. "
-                "Please review and reply manually."
+                "AI could not generate a draft — marked as Needs owner for your manual review."
             )
             await _route_to_pending(reason="ai_failure", flagged_words=matched_sensitive or None, confidence_val=None)
             db.add(EmailProcessingLog(

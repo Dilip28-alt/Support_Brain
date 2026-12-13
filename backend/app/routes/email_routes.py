@@ -500,7 +500,10 @@ async def simulate_incoming_email(
     await db.flush()
 
     from app.email.email_processing import process_incoming_emails
-    await process_incoming_emails(db, [email_msg], business, account)
+    outcome = (data.simulate_ai_outcome or "").strip().lower() or None
+    if outcome not in (None, "failure", "timeout"):
+        outcome = None
+    await process_incoming_emails(db, [email_msg], business, account, simulate_ai_outcome=outcome)
 
     await db.commit()
     await db.refresh(email_msg)

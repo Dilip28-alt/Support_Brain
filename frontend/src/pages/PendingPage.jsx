@@ -208,10 +208,10 @@ export default function PendingPage() {
                     <AlertCircle size={17} className="text-amber-600 shrink-0 mt-0.5" />
                     <div>
                       <p className="font-bold text-amber-900">
-                        Needs Owner — {q.routing_reason === 'ai_timeout' ? 'AI Processing Timed Out (20s Limit)' : 'AI Provider Error'}
+                        Needs owner — {q.routing_reason === 'ai_timeout' ? 'AI took more than 20 seconds' : 'AI could not generate a draft'}
                       </p>
                       <p className="mt-0.5 text-amber-800">
-                        No automatic reply was sent. Please review the customer&apos;s inquiry and send a manual response below.
+                        No automatic reply was sent. Please review the customer&apos;s email and send a manual reply below.
                       </p>
                     </div>
                   </div>

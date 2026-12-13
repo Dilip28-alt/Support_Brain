@@ -295,7 +295,7 @@ support-brain/
 1. **Duplicate Email Send Prevention**: Duplicate email replies are prevented using backend-level duplicate-send protection (atomic row-level locking via `SELECT ... FOR UPDATE`, database status & outgoing-reply checks, partial unique index `uq_email_reply_outgoing`, and Gmail thread reconciliation).
 2. **Chat Rate Limiting**: Chat visitors are limited to 10 questions per rolling 60 seconds, enforced on the backend using shared PostgreSQL storage (`chat_rate_limits`) isolated per visitor and business.
 3. **Email Draft Knowledge Sources**: Email drafts display the knowledge-base sources used to generate each AI response (PDF filenames, webpage titles, documents, or verified lessons), or clearly show `"No knowledge sources found."` when none matched.
-4. **AI Failure & 20-Second Timeout Fallback**: Incoming emails that encounter AI processing failures or exceed the 20-second processing limit are routed to the owner's Needs owner queue (`status = needs_owner`) without sending an automatic reply, preserving the original email for manual owner response in both Review Mode and Auto Mode.
+4. **AI Failure & 20-Second Timeout Fallback**: If the AI fails or takes more than 20 seconds on an incoming email, Support Brain does not show an error or send an automatic reply—it marks the email **"Needs owner"** (`status = needs_owner`) and displays it in the owner's list for manual review in both Review Mode and Auto Mode.
 
 ---
 
