@@ -159,15 +159,25 @@ async def test_requirement_1_duplicate_email_send_prevention_and_concurrency():
             assert res_1.json()["gmail_thread_id"] == thread_1
             assert mock_send_reply.call_count == 1
 
-            # 2nd send MUST be rejected with clear duplicate message
+            # 2nd send MUST be rejected with exact duplicate message
             res_2 = await client.post(
                 "/api/email/messages/send",
                 json={"email_message_id": str(msg1_id), "reply_body": "All laptops carry a 1-year warranty."},
                 headers=headers_a,
             )
             assert res_2.status_code == 400
-            assert "This reply has already been sent." in res_2.json()["detail"]
+            assert res_2.json()["detail"] == "Duplicate send prevented! This reply has already been sent."
             assert mock_send_reply.call_count == 1  # Never dispatched twice!
+
+            # 3rd repeated click also safely rejected with exact message
+            res_3 = await client.post(
+                "/api/email/messages/send",
+                json={"email_message_id": str(msg1_id), "reply_body": "All laptops carry a 1-year warranty."},
+                headers=headers_a,
+            )
+            assert res_3.status_code == 400
+            assert res_3.json()["detail"] == "Duplicate send prevented! This reply has already been sent."
+            assert mock_send_reply.call_count == 1
 
             # Simultaneous double-click concurrency test on msg2
             c1, c2 = await asyncio.gather(
@@ -618,7 +628,7 @@ async def test_requirement_4_ai_timeout_and_provider_failure_needs_owner_queue()
                 headers=headers_a,
             )
             assert dup_manual.status_code == 400
-            assert "This reply has already been sent." in dup_manual.json()["detail"]
+            assert dup_manual.json()["detail"] == "Duplicate send prevented! This reply has already been sent."
 
     # Confirm linked PendingQuestion was resolved after manual owner reply
     async with AsyncSessionLocal() as session:

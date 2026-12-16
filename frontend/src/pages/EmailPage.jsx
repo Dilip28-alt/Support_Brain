@@ -17,6 +17,7 @@ export default function EmailPage() {
   const [fetching, setFetching] = useState(false)
   const [editDraft, setEditDraft] = useState({})
   const [sending, setSending] = useState(null)
+  const [sendAlerts, setSendAlerts] = useState({}) // emailId -> { type: 'duplicate'|'error', message }
   const [filter, setFilter] = useState('all') // all, draft, sent
 
   // Modals
@@ -152,29 +153,49 @@ export default function EmailPage() {
   }
 
   const sendReply = async (email) => {
-    if (email.status === 'sent') {
-      toast.error('This reply has already been sent.')
-      return
-    }
-    const bodyToSend = editDraft[email.id] !== undefined ? editDraft[email.id] : email.draft_reply
+    const rawBody = editDraft[email.id] !== undefined ? editDraft[email.id] : email.draft_reply
+    const bodyToSend = rawBody && rawBody.trim() ? rawBody : (email.status === 'sent' ? email.draft_reply || 'Already sent reply' : '')
     if (!bodyToSend || !bodyToSend.trim()) {
       toast.error('Please enter a reply message before sending.')
       return
     }
     setSending(email.id)
     try {
+      // Always send the request to the backend so duplicate-send prevention is enforced server-side
       await api.post('/email/messages/send', {
         email_message_id: email.id,
         reply_body: bodyToSend,
+      })
+      setSendAlerts((prev) => {
+        const next = { ...prev }
+        delete next[email.id]
+        return next
       })
       toast.success('Reply sent in thread!')
       loadData()
     } catch (err) {
       const detail = err.response?.data?.detail || 'Failed to send reply'
-      if (detail.includes('expired') || detail.includes('reconnect') || detail.includes('invalid_grant')) {
+      const isDuplicate =
+        detail.toLowerCase().includes('already been sent') ||
+        detail.toLowerCase().includes('duplicate send') ||
+        detail.toLowerCase().includes('already been replied')
+
+      if (isDuplicate) {
+        const duplicateMessage = 'Duplicate send prevented! This reply has already been sent.'
+        setSendAlerts((prev) => ({
+          ...prev,
+          [email.id]: { type: 'duplicate', message: duplicateMessage },
+        }))
+        toast.error(duplicateMessage, { duration: 5000 })
+        loadData()
+      } else if (detail.includes('expired') || detail.includes('reconnect') || detail.includes('invalid_grant')) {
         toast.error('⚠️ Gmail connection expired. Please click "Connect Gmail" above to reconnect.', { duration: 6000 })
         loadData()
       } else {
+        setSendAlerts((prev) => ({
+          ...prev,
+          [email.id]: { type: 'error', message: detail },
+        }))
         toast.error(detail)
       }
     } finally {
@@ -587,7 +608,11 @@ export default function EmailPage() {
                           : 'badge-yellow'
                       }
                     >
-                      {email.status === 'needs_owner' ? 'Needs owner' : email.status.toUpperCase()}
+                      {email.status === 'needs_owner'
+                        ? 'Needs owner'
+                        : email.status === 'sent' && !isOutgoing
+                        ? 'Already Sent'
+                        : email.status.toUpperCase()}
                     </span>
                   </div>
                 </div>
@@ -701,6 +726,18 @@ export default function EmailPage() {
                       )}
                     </div>
 
+                    {sendAlerts[email.id] && (
+                      <div
+                        role="alert"
+                        className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5 shadow-sm"
+                      >
+                        <ShieldAlert size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-rose-900">{sendAlerts[email.id].message}</p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
                       <p className="text-xs text-gray-500">
                         Will be sent in thread with subject:{' '}
@@ -751,6 +788,18 @@ export default function EmailPage() {
                       }
                       placeholder="Write your manual reply to the customer…"
                     />
+                    {sendAlerts[email.id] && (
+                      <div
+                        role="alert"
+                        className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5 shadow-sm"
+                      >
+                        <ShieldAlert size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-rose-900">{sendAlerts[email.id].message}</p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
                       <p className="text-xs text-gray-500">
                         Will be sent in thread with subject:{' '}
@@ -776,11 +825,35 @@ export default function EmailPage() {
                   </div>
                 )}
 
-                {/* Sent confirmation */}
+                {/* Sent confirmation & live duplicate-send demonstration controls */}
                 {email.status === 'sent' && !isOutgoing && (
-                  <div className="space-y-2">
+                  <div className="mt-3 p-4 bg-emerald-50/40 rounded-xl border border-emerald-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-emerald-800 text-xs font-semibold">
+                        <CheckCircle size={15} className="text-emerald-600 shrink-0" />
+                        <span>Status: Already Sent</span>
+                        {email.sent_at && (
+                          <span className="text-emerald-700 font-normal">
+                            · Sent {new Date(email.sent_at).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                        Already Sent
+                      </span>
+                    </div>
+
+                    {email.draft_reply && (
+                      <div className="bg-white rounded-lg p-3 text-sm text-gray-800 border border-emerald-100 whitespace-pre-wrap">
+                        <p className="text-[11px] text-gray-400 mb-1 font-semibold uppercase">
+                          Sent Reply Content
+                        </p>
+                        {email.draft_reply}
+                      </div>
+                    )}
+
                     {Array.isArray(email.draft_sources) && email.draft_sources.length > 0 && (
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                         <p className="text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1">
                           <BookOpen size={12} className="text-brand-600" /> Sources used:
                         </p>
@@ -788,7 +861,7 @@ export default function EmailPage() {
                           {email.draft_sources.map((src, idx) => (
                             <span
                               key={`${src.source_id || src.title}-${idx}`}
-                              className="inline-flex items-center gap-1 text-[11px] bg-white text-slate-700 border border-slate-200 px-2 py-0.5 rounded font-medium"
+                              className="inline-flex items-center gap-1 text-[11px] bg-slate-50 text-slate-700 border border-slate-200 px-2 py-0.5 rounded font-medium"
                             >
                               {src.title}
                             </span>
@@ -796,9 +869,42 @@ export default function EmailPage() {
                         </div>
                       </div>
                     )}
-                    <div className="flex items-center gap-2 text-green-700 bg-green-50 px-3 py-2 rounded-lg text-xs font-medium">
-                      <CheckCircle size={15} /> Reply sent in thread · Duplicate send
-                      prevented
+
+                    {/* Visible On-Screen Duplicate-Send Rejection Banner */}
+                    {sendAlerts[email.id] && (
+                      <div
+                        role="alert"
+                        className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5 shadow-sm"
+                      >
+                        <ShieldAlert size={16} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-rose-900">
+                            {sendAlerts[email.id].message}
+                          </p>
+                          <p className="text-rose-700 mt-0.5">
+                            Backend verification rejected this request. No duplicate email was sent.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <p className="text-xs text-gray-500">
+                        This reply has already been sent in thread. Clicking Send again verifies backend duplicate-send protection.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => sendReply(email)}
+                        disabled={sending === email.id}
+                        className="btn-secondary border-emerald-300 text-emerald-900 hover:bg-emerald-100 flex items-center gap-2 text-xs px-4 py-1.5"
+                      >
+                        {sending === email.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Send size={13} />
+                        )}
+                        Send Reply (Review Mode)
+                      </button>
                     </div>
                   </div>
                 )}

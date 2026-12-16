@@ -262,7 +262,7 @@ async def test_email_safety_full_suite():
             "reply_body": "Attempting second reply",
         }, headers=headers_a)
         assert dup_res.status_code == 400
-        assert "already been replied to" in dup_res.json()["detail"]
+        assert dup_res.json()["detail"] == "Duplicate send prevented! This reply has already been sent."
 
         # ─────────────────────────────────────────────────────────────
         # TEST 5: Simultaneous Send Concurrency Protection
@@ -403,7 +403,7 @@ async def test_email_safety_full_suite():
             }, headers=headers_a)
 
             assert uncertain_res.status_code == 400
-            assert "already been replied to" in uncertain_res.json()["detail"]
+            assert uncertain_res.json()["detail"] == "Duplicate send prevented! This reply has already been sent."
             # Crucial: Unsafe duplicate Gmail send was ABORTED
             mock_send_unsafe.assert_not_called()
 

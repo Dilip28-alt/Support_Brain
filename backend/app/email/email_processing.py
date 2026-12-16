@@ -33,10 +33,7 @@ settings = get_settings()
 # Maximum AI processing time for incoming emails before routing to Needs Owner queue
 EMAIL_AI_TIMEOUT_SECONDS: float = 20.0
 
-DUPLICATE_REPLY_ERROR = (
-    "This reply has already been sent. "
-    "This email has already been replied to — duplicate sending is not allowed."
-)
+DUPLICATE_REPLY_ERROR = "Duplicate send prevented! This reply has already been sent."
 
 
 def _build_draft_sources(
